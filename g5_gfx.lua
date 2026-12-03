@@ -192,26 +192,32 @@ local function rf_glyph(fs, gl, px, base, col)
 end
 G.rf_glyph = rf_glyph
 
+-- advance width of the n codepoints in cps. Every glyph advance carries the
+-- baked letter spacing (fs.trk px); the one after the last glyph is blank, so it
+-- is left out here: centred / right-justified text lines up on its ink.
 local function rf_width(fs, n)
-    local w = 0
+    local w, any = 0, false
     for k = 1, n do
         local gl = fs.g[cps[k]]
-        if gl then w = w + gl[2] end
+        if gl then w = w + gl[2]; any = true end
     end
-    return w
+    return any and (w - (fs.trk or 0)) or 0
 end
 
 -- raster text, y = baseline (bottom of the capitals), whole screen pixels
-local function rf_text(fs, str, x, y, col, just)
+-- tight: optional px added to every advance (a negative value takes back some
+-- of the baked letter spacing where a string must fit a fixed box)
+local function rf_text(fs, str, x, y, col, just, tight)
     local n = codepoints(str)
     local pen = x
-    if just == JC then pen = x - rf_width(fs, n) / 2
-    elseif just == JR then pen = x - rf_width(fs, n) end
+    tight = tight or 0
+    if just == JC then pen = x - (rf_width(fs, n) + tight * (n - 1)) / 2
+    elseif just == JR then pen = x - (rf_width(fs, n) + tight * (n - 1)) end
     for k = 1, n do
         local gl = fs.g[cps[k]]
         if gl then
             rf_glyph(fs, gl, pen, y, col)
-            pen = pen + gl[2]
+            pen = pen + gl[2] + tight
         end
     end
 end
@@ -228,14 +234,14 @@ function G.rstr_w(fs, str)
 end
 
 -- string in a raster face, y = baseline
-function G.rstr(fs, str, x, y, col, just)
+function G.rstr(fs, str, x, y, col, just, tight)
     if fs == nil then return end  -- face missing (partial install): draw nothing
-    rf_text(fs, str, x, y, col, just or JL)
+    rf_text(fs, str, x, y, col, just or JL, tight)
 end
 
 -- string with its ink (first glyph's left edge .. last glyph's right edge)
 -- centred on cx, y = baseline; replaces centred label images
-function G.rstr_c(fs, str, cx, y, col)
+function G.rstr_c(fs, str, cx, y, col, tight)
     if fs == nil then return end
     local n = codepoints(str)
     local first, last
@@ -246,9 +252,10 @@ function G.rstr_c(fs, str, cx, y, col)
         end
     end
     if first == nil then return end
-    local w = rf_width(fs, n) - last[2] + last[4] - first[3]
+    tight = tight or 0
+    local w = rf_width(fs, n) + (fs.trk or 0) - last[2] + last[4] - first[3] + tight * (n - 1)
     local off = -w / 2 - first[3]
-    rf_text(fs, str, free_x and keep_frac(cx, off) or cx + off, y, col, JL)
+    rf_text(fs, str, free_x and keep_frac(cx, off) or cx + off, y, col, JL, tight)
 end
 
 -- one character with its ink centred on cx, y = baseline
@@ -459,9 +466,43 @@ end
 -- corner, yellow labels
 -----------------------------------------------------------------------------
 
-function G.red_x(x0, y0, x1, y1, w)
-    G.line(x0, y0, x1, y1, G.C.red, w or 3)
-    G.line(x0, y1, x1, y0, G.C.red, w or 3)
+-- One arm of a red X from (x0, y0) to (x1, y1), w px wide, butt ends at the
+-- end points (the geometry of the XPLMLinesWithWidth line it replaces), from
+-- the Red_Bar sheet (tools/make_pfd_sprites.py: white, tinted) so its edges
+-- and ends are texture-filtered instead of stepped. Row = width (1..8 px,
+-- rounded), column = the longest core (16 / 32 / 64 / 128 px) not longer than
+-- the arm, stretched along the arm only (1..2x; never shrunk). The core starts
+-- RB_PAD px into the cell and is centred on whole pixels vertically. Drawn
+-- like the other turned artwork: G.rotate about the arm's start, then the
+-- cell stretched into a box (G.image) along +x.
+local RB_PAD, RB_CW, RB_CH, RB_COLS, RB_LN2 = 2, 132, 12, 4, math.log(2)
+local atan2 = math.atan2 or math.atan   -- LuaJIT / Lua 5.3+ (two-argument atan)
+local function red_bar(x0, y0, x1, y1, w, col)
+    if G.img["Red_Bar"] == nil then
+        G.line(x0, y0, x1, y1, col, w)
+        return
+    end
+    local dx, dy = x1 - x0, y1 - y0
+    local len = math.sqrt(dx * dx + dy * dy)
+    if len <= 0 then return end
+    local wi = math.floor(w + 0.5)
+    if wi < 1 then wi = 1 elseif wi > 8 then wi = 8 end
+    local k = math.floor(math.log(len / 16) / RB_LN2)
+    if k < 0 then k = 0 elseif k > RB_COLS - 1 then k = RB_COLS - 1 end
+    local sx = len / (16 * 2 ^ k)
+    local l = x0 - RB_PAD * sx
+    local b = y0 - (RB_CH - math.floor((RB_CH - wi) / 2) - wi / 2)   -- bar centre on y0
+    G.push()
+    G.rotate(x0, y0, math.deg(atan2(dy, dx)))
+    G.image("Red_Bar", l, b, l + RB_CW * sx, b + RB_CH, col, (wi - 1) * RB_COLS + k)
+    G.pop()
+end
+
+-- col: optional (default G.C.red)
+function G.red_x(x0, y0, x1, y1, w, col)
+    col = col or G.C.red
+    red_bar(x0, y0, x1, y1, w or 3, col)
+    red_bar(x0, y1, x1, y0, w or 3, col)
 end
 
 -- letters stacked top to bottom, centred on cx, centred vertically on cy
@@ -611,7 +652,7 @@ function G.load_images(asset_rel_dir, assets, log)
             for size, d in pairs(sizes) do
                 local idx = add("rfont:" .. d.file, d.file, d.cols, d.rows)
                 if idx then
-                    rf[face][size] = { base = idx, cw = d.cw, ch = d.ch, ox = d.ox, oy = d.oy, g = d.g, size = size }
+                    rf[face][size] = { base = idx, cw = d.cw, ch = d.ch, ox = d.ox, oy = d.oy, g = d.g, size = size, trk = d.trk or 0 }
                     table.insert(rf_sizes[face], size)
                 end
             end

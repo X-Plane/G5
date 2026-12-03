@@ -97,24 +97,9 @@ end
 
 -- 1 = single line, 2 = double line (Pilot's Guide fig 2-16 / 2-17)
 local function bearing_pointer(rel, kind)
-    rotated(rel)
-    do
-        local col = C.cyan
-        local tip, r_in = CY + R - 14, CY + RING + 2
-        local tail_out, tail_in = CY - R + 14, CY - RING - 2
-        if kind == 1 then
-            G.line(CX, r_in, CX, tip - 2, col, 1.5)
-            G.strip(col, 1.5, { CX - 6, tip - 8, CX, tip, CX + 6, tip - 8 })
-            G.line(CX, tail_in, CX, tail_out, col, 1.5)
-        else
-            G.line(CX - 3, r_in, CX - 3, tip - 6, col, 1.5)
-            G.line(CX + 3, r_in, CX + 3, tip - 6, col, 1.5)
-            G.strip(col, 1.5, { CX - 8, tip - 10, CX, tip, CX + 8, tip - 10 })
-            G.line(CX - 3, tail_in, CX - 3, tail_out, col, 1.5)
-            G.line(CX + 3, tail_in, CX + 3, tail_out, col, 1.5)
-        end
-    end
-    G.pop()
+    -- pre-rendered antialiased sprite (tools/make_hsi_sprites.py), tinted and
+    -- rotated about the rose centre
+    G.pic_rot(kind == 1 and "HSI_Brg1" or "HSI_Brg2", CX, CY, rel, C.cyan)
 end
 
 local function bearing_for(src, D)
@@ -134,7 +119,9 @@ local function track_marker(rel)
     G.pic("HSI_Track_Mark", CX, CY + R - 6.5, C.magenta)
     -- the line is grey; only the marker on the rim is magenta (figure 2-16)
     track_line_col = track_line_col or G.hex("B0B0B0")
-    G.dashed(CX, CY + 18, CX, CY + R - 11, track_line_col, 4, 1.5)
+    -- antialiased sprite (tools/make_hsi_sprites.py): the stipple line ghosted when rotated;
+    -- 2.25 px wide (1.5 x 1.5, owner 2026-11-24), 18 .. R - 11 above the centre
+    G.pic("HSI_Track_Line", CX, CY + (18 + R - 11) / 2, track_line_col)
     G.pop()
 end
 
@@ -192,10 +179,12 @@ local function vdi(D, st)
     elseif D.hsi_src == 2 and D.no_gp then
         -- the GPS approach lost its glidepath (g5_sim Sim.update_no_gp): no
         -- figure in the manual, drawn like NO GS (our rule)
-        G.textc("NO GP", x, CY, 8, C.amber, G.JC, G.font_cond)
+        -- (2 px right of the box centre: with the letter spacing of 2026-11-24
+        -- the word would touch the rose's 3 o'clock mark)
+        G.textc("NO GP", x + 2, CY, 8, C.amber, G.JC, G.font_cond)
     elseif nogs and D.hsi_show_h ~= 0 then
         -- a localizer without a usable glideslope (Pfd.nav_gs_ok)
-        G.textc("NO GS", x, CY, 8, C.amber, G.JC, G.font_cond)
+        G.textc("NO GS", x + 2, CY, 8, C.amber, G.JC, G.font_cond)
     end
 end
 
@@ -232,13 +221,11 @@ local function wind_box(D, st, top)
         local spd = Pfd.speed_value(D.wind_spd)
         local head, cross = spd * math.cos(a), spd * math.sin(a)
         local ux = (head >= 0) and -1 or 1          -- headwind blows down the screen
-        G.line(12, y0 + 22 + 5 * ux, 12, y0 + 22 - 5 * ux, C.white, 2)
-        G.poly(C.white, { 12, y0 + 22 + 7 * ux, 8, y0 + 22 + 2 * ux, 16, y0 + 22 + 2 * ux })
+        G.pic_rot("HSI_Wind_Comp", 12, y0 + 22, (ux > 0) and 0 or 180, C.white)
         G.rstr(fs, tostring(U.round(math.abs(head))), 24, y0 + 18, C.white)
         local sx = (cross >= 0) and -1 or 1         -- from the right blows left
-        G.line(12 - 5 * sx, y0 + 8, 12 + 5 * sx, y0 + 8, C.white, 2)
-        G.poly(C.white, { 12 + 7 * sx, y0 + 8, 12 + 2 * sx, y0 + 12, 12 + 2 * sx, y0 + 4 })
-        G.rstr(fs, tostring(U.round(math.abs(cross))) .. " " .. Pfd.speed_label(), 24, y0 + 4, C.white)
+        G.pic_rot("HSI_Wind_Comp", 12, y0 + 8, (sx > 0) and 90 or 270, C.white)
+        G.rstr(fs, tostring(U.round(math.abs(cross))) .. " " .. Pfd.speed_label(), 24, y0 + 4, C.white, nil, -1)  -- tight: "22 KMH" must stay inside the 70 px box
         return
     end
     local rel = D.wind_dir + 180 - Pfd.dir_value(D, st)
@@ -249,18 +236,10 @@ local function wind_box(D, st, top)
     local q = U.round(rel / 90) * 90
     if math.abs(U.angdiff(rel, q)) < 4 then rel = q end
     local cx, cy = 14, y0 + 15.5
-    -- shaft as a 2 px quad up to the head's base, head as a triangle: no
-    -- overlapping line ends, so a vertical arrow lands on whole pixels
-    -- (a vertical arrow looked doubled)
-    local tx, ty = G.polar(cx, cy, 7, rel)
-    local hx, hy = G.polar(cx, cy, 2, rel)
-    local b1x, b1y = G.polar(cx, cy, 7, rel + 180)
-    local ax, ay = G.polar(0, 0, 1, rel + 90)
-    G.poly(C.white, { b1x - ax, b1y - ay, hx - ax, hy - ay, hx + ax, hy + ay, b1x + ax, b1y + ay })
-    local lx, ly = G.polar(tx, ty, 6, rel + 150)
-    local rx, ry = G.polar(tx, ty, 6, rel - 150)
-    G.poly(C.white, { tx, ty, lx, ly, rx, ry })
-    G.rstr(fs, tostring(U.round(Pfd.speed_value(D.wind_spd))) .. " " .. Pfd.speed_label(), 28, y0 + 18, C.white)
+    -- a smooth sprite (shaft + head, tools/make_hsi_sprites.py) rotated by the
+    -- wind direction instead of per-pixel vector shapes
+    G.pic_rot("HSI_Wind_Arrow", cx, cy, rel, C.white)
+    G.rstr(fs, tostring(U.round(Pfd.speed_value(D.wind_spd))) .. " " .. Pfd.speed_label(), 28, y0 + 18, C.white, nil, -1)
     G.rstr(fs, Pfd.fmt_hdg(D.wind_dir) .. "°", 28, y0 + 6, C.white)
 end
 
@@ -285,19 +264,11 @@ end
 -- past it to a point. Pointer 1 points right on a single shaft, pointer 2
 -- points left on a double shaft. x = icon centre.
 local function arrow1(x, y)
-    G.rect(x - 11, y - 1, x + 8, y + 1, C.cyan)
-    G.poly(C.cyan, { x + 8, y + 1, x + 11, y, x + 8, y - 1 })
-    G.poly(C.cyan, { x - 3, y + 4.5, x - 0.5, y + 4.5, x + 4, y, x + 1, y })
-    G.poly(C.cyan, { x - 3, y - 4.5, x + 1, y, x + 4, y, x - 0.5, y - 4.5 })
+    G.pic("HSI_Brg_Icon1", x, y, C.cyan)
 end
 
 local function arrow2(x, y)
-    G.rect(x - 1, y + 1, x + 9, y + 2.5, C.cyan)
-    G.rect(x - 1, y - 2.5, x + 9, y - 1, C.cyan)
-    G.rect(x - 6, y - 0.75, x - 2, y + 0.75, C.cyan)
-    G.poly(C.cyan, { x - 6, y + 0.75, x - 9, y, x - 6, y - 0.75 })
-    G.poly(C.cyan, { x + 2, y + 4.5, x + 4.5, y + 4.5, x, y, x - 2.5, y })
-    G.poly(C.cyan, { x + 2, y - 4.5, x - 2.5, y, x, y, x + 4.5, y - 4.5 })
+    G.pic("HSI_Brg_Icon2", x, y, C.cyan)
 end
 
 local function brg_box(pts, col)
@@ -390,19 +361,19 @@ local function corner_info(D, st)
     -- configured (Maintenance Manual 8)
     if D.hsi_src == 2 and st.valid.gps and not D.gps_removed then
         frame_box(0, up, 70, 20 + up)
-        G.rstr(fs7, "DTK", 4, 5 + up, C.white)
+        G.rstr(fs7, "DTK", 4, 5 + up, C.white, nil, -1)
         G.rstr(fs13, Pfd.fmt_hdg(D.crs) .. "°", 24, 4 + up, C.magenta)
     elseif D.hsi_src ~= 2 and (D.hsi_show_h ~= 0 or Pfd.nav_tuned(D)) then
         -- VOR / LOC source: the selected course, "CRS 172°" in the source
         -- colour (real unit, 2026-07-20 photos)
         frame_box(0, up, 70, 20 + up)
-        G.rstr(fs7, "CRS", 4, 5 + up, C.white)
+        G.rstr(fs7, "CRS", 4, 5 + up, C.white, nil, -1)
         G.rstr(fs13, Pfd.fmt_hdg(D.hsi_obs) .. "°", 24, 4 + up, col)
     elseif cfg.show_gs == 0 or (cfg.gps_internal == 0 and cfg.gps_external == 0) then
         -- no GPS fields (GPS Data Fields hidden, or no GPS configured)
     elseif st.valid.gps then
         frame_box(0, up, 70, 20 + up)
-        G.rstr(fs7, "GS", 4, 5 + up, C.white)
+        G.rstr(fs7, "GS", 4, 5 + up, C.white, nil, -1)
         G.rstr(fs13, tostring(U.round(Pfd.gs_value(D.gs))), 56, 4 + up, C.magenta, G.JR)
         if Pfd.gs_unit() == 0 then Pfd.stacked("k", "t", 61, 4 + up, C.magenta, 4) end
     else
@@ -437,6 +408,16 @@ end
 -- red-X "HDG" flag when an installed magnetometer failed); with neither the
 -- compass card loses its labels and the pointers, figure 1-10.
 local hdg_flag_bg, trk_label_col
+
+-- opaque black behind a heading / track box, filling the whole inside of the
+-- art's outline and the notch of its lubber pointer: the box is drawn after
+-- (above) the heading bug and the rose, so the bug never shows through or over
+-- it (owner, 2026-11-24). half_w = half the art's width; the art spans
+-- y 187..236 (+HDG_DY) with its bottom outline row at y 222..223.
+local function hdg_box_bg(half_w)
+    G.rect(158.5 - half_w + 1, 222 + HDG_DY, 158.5 + half_w - 1, 240 + HDG_DY, C.black)
+    G.poly(C.black, { 154.5, 223 + HDG_DY, 162.5, 223 + HDG_DY, 158.5, 218 + HDG_DY })
+end
 function H.draw(D, st)
     local mode = st.valid.hdg_mode
     local trk = mode == "trk"
@@ -454,8 +435,7 @@ function H.draw(D, st)
         G.rect(136.5, 223 + HDG_DY, 180.5, 239 + HDG_DY, hdg_flag_bg)
         G.pic("HSI_HDG_Box_O", 158.5, 215.5 + HDG_DY)
         G.rstr_c(G.rfont("bold", 11), "HDG", 158.5, 226 + HDG_DY, C.yellow)
-        G.line(138, 224 + HDG_DY, 179, 238 + HDG_DY, C.red, 2)
-        G.line(138, 238 + HDG_DY, 179, 224 + HDG_DY, C.red, 2)
+        G.red_x(138, 224 + HDG_DY, 179, 238 + HDG_DY, 2)
         -- no heading reference, so no selected heading either: three
         -- dashes on the digits' baseline before the box's small degree sign
         -- (AFMS 3-1). The "unset bug" case of AFMS 3-4 / PG figure 1-18
@@ -484,7 +464,7 @@ function H.draw(D, st)
     rose_labels(hdg)
     -- source left and CDI scale right of the aircraft symbol (figure 2-15)
     local fs10 = G.rfont("bold", 10)
-    local lx, ly = map(CX - 31, CY + 22.5)
+    local lx, ly = map(CX - 32, CY + 22.5)   -- 1 px further out: the spaced source label would touch the course pointer
     G.rstr_c(fs10, Pfd.nav_label(D), lx, ly, Pfd.nav_color(D))
     -- "INT" in cyan, centred under the GPS source label (Pilot's Guide figures
     -- 1-14 / 1-16: same type size, its top row 17 px below the label's, cyan).
@@ -493,11 +473,11 @@ function H.draw(D, st)
     -- so it is not drawn while only the navigator's data is being used (the
     -- "Using external GPS data" message) or with no internal receiver
     if D.hsi_src == 2 and st.gps_int_ok then
-        local ix, iy = map(CX - 31, CY + 22.5 - 17)
+        local ix, iy = map(CX - 32, CY + 22.5 - 17)
         G.rstr_c(fs10, "INT", ix, iy, C.cyan)
     end
     if D.hsi_src == 2 then
-        lx, ly = map(CX + 32, CY + 22.5)
+        lx, ly = map(CX + 33, CY + 22.5)
         if st.gps_vfr then
             -- no ARINC 429 GPS data (Pilot's Guide p.26 note): "VFR", magenta
             -- on an RS-232 only installation (figure 1-16), yellow when the
@@ -515,25 +495,25 @@ function H.draw(D, st)
     -- box "TRK 358°M" with the red-X "HDG" inside (figures 2-15, 1-8)
     if trk then
         trk_label_col = trk_label_col or G.hex("B8B8B8")
+        hdg_box_bg(52)
         G.pic("HSI_TRK_Box", 158.5, 215.5 + HDG_DY)
-        G.rstr_c(G.rfont("bold", 9), "TRK", 120, 226 + HDG_DY, trk_label_col)
+        G.rstr_c(G.rfont("bold", 9), "TRK", 119, 226 + HDG_DY, trk_label_col, -1)
         G.led("magenta_lr", Pfd.fmt_hdg(hdg), 150, 231 + HDG_DY, 1.05)
-        Pfd.stacked("°", "M", 170, 226 + HDG_DY, C.magenta, 5)
+        Pfd.stacked("°", "M", 172, 226 + HDG_DY, C.magenta, 5)
         if st.valid.hdg_flag then
-            G.rstr_c(G.rfont("bold", 9), "HDG", 190, 226 + HDG_DY, C.yellow)
-            G.line(177, 224 + HDG_DY, 203, 238 + HDG_DY, C.red, 2)
-            G.line(177, 238 + HDG_DY, 203, 224 + HDG_DY, C.red, 2)
+            G.rstr_c(G.rfont("bold", 9), "HDG", 192, 226 + HDG_DY, C.yellow, -1)
+            G.red_x(177, 224 + HDG_DY, 203, 238 + HDG_DY, 2)
         end
     else
         -- "HDG 200°" (real unit): widened box on black (the expanded rose
         -- runs under it), small grey HDG label, the heading, a degree sign
-        G.rect(125, 224 + HDG_DY, 192, 240 + HDG_DY, C.black)
+        hdg_box_bg(35)
         G.pic("HSI_HDG_Box_L", 158.5, 215.5 + HDG_DY)
         -- digits and degree sign yellow while the magnetic heading may be
         -- outside its accuracy limits (Pilot's Guide 1.4.1.2)
         local deg = st.valid.hdg_degraded
         trk_label_col = trk_label_col or G.hex("B8B8B8")
-        G.rstr(G.rfont("bold", 7), "HDG", 127, 227 + HDG_DY, trk_label_col)
+        G.rstr(G.rfont("bold", 7), "HDG", 127, 227 + HDG_DY, trk_label_col, nil, -1)
         G.led(deg and "yellow_lr" or "white_lr", Pfd.fmt_hdg(hdg), 166.5, 231 + HDG_DY, 1.05)
         G.rstr(G.rfont("bold", 12), "°", 183.5, 225 + HDG_DY, deg and Pfd.hdg_yellow() or C.white)
     end

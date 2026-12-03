@@ -19,6 +19,11 @@ A.IMAGES = {
     -- antialiased nav symbols, white, tinted
     "HSI_HDG_Box_L", "Tile_Setup", "Icon_Back",
     "Nav_Diamond", "Nav_Triangle", "HSI_CRS_Needle", "HSI_CDI_Bar", "HSI_ToFrom", "HSI_Track_Mark",
+    "HSI_Wind_Arrow", "HSI_Wind_Comp", "HSI_Brg1", "HSI_Brg2", "HSI_Brg_Icon1", "HSI_Brg_Icon2", "HSI_Track_Line",
+    -- antialiased PFD symbols (tools/make_pfd_sprites.py): red X arm (white,
+    -- tinted), standard-turn triangle (white, tinted), ESP pitch chevrons
+    -- (final colours), ESP roll-limit mark (white lines tinted, black edges)
+    "Red_Bar", "Std_Turn_Tri", "ESP_Pitch_Chevrons", "ESP_Roll_Mark",
     -- tiles, rose and HSI boxes
     "Tile_Back", "Tile_Message", "Tile_GPSS", "Tile_HSI", "Tile_PFD", "Tile_Blank", "Tile_BlankBar", "Pops_Title_Bar",
     "HSI_Circles_Rot", "HSI_Fixed", "HSI_HDG_Box", "HSI_HDG_Bug", "HSI_HDG_Bug_Box", "HSI_MSG",
@@ -56,6 +61,11 @@ A.SHEETS = {
     ["ArtHori_Ladder_Exp"] = { 73, 1 },
     ["Red_Arrows_Split"] = { 2, 1 },
     ["Roll_Arc_Sheet"] = { 15, 1 }, -- roll arc, radius 7 px larger .. 7 px smaller
+    -- red X arm: 4 core lengths (16 .. 128 px) x 8 line widths (1 .. 8 px);
+    -- X-Plane numbers the cells bottom row first: frame (width - 1) * 4 + length
+    ["Red_Bar"] = { 4, 8 },
+    ["Std_Turn_Tri"] = { 15, 1 },  -- one cell per roll arc radius, as Roll_Arc_Sheet
+    ["ESP_Pitch_Chevrons"] = { 2, 1 }, -- pair pointing up, pair pointing down
 }
 
 -- LED digit fonts, drawn from the raster fonts (A.RFONT, g5_gfx G.led). They

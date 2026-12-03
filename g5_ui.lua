@@ -129,8 +129,10 @@ local function menu(D, st)
             elseif item == "altitude" then
                 -- feet or meters (Units page); the art's second cell is the "m"
                 local str = tostring(U.round(Pfd.alt_value(D.alt_bug)))
-                G.led("cyan_xb", str, tx - 6, 33 + off, XB)
-                G.pic("Menu_Altitude_Units", tx - 6 + G.led_w("cyan_xb", str, XB) / 2 + 4, 32.5 + off, nil,
+                -- five digits: the bolder 1 would touch the frame, shift the group 1 px right
+                local sh = #str >= 5 and 1 or 0
+                G.led("cyan_xb", str, tx - 6 + sh, 33 + off, XB)
+                G.pic("Menu_Altitude_Units", tx - 6 + sh + G.led_w("cyan_xb", str, XB) / 2 + 4, 32.5 + off, nil,
                     Pfd.alt_metric() and 1 or 0)
             elseif item == "esp" then
                 if UI.Esp.enabled then G.pic("GPSS_ON_Bar", tx, 24.5 + off) end

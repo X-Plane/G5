@@ -194,6 +194,9 @@ end
 -- Standard-turn roll reference (Figure 2-1 #26, 3-4): green triangles just outside
 -- the arc at the bank angle of a 3 deg/s turn at the current TAS, pointing in
 -- at the arc like the zero mark. `rot` = rotation of the scale (ground pointer).
+-- Std_Turn_Tri sprite (tools/make_pfd_sprites.py, antialiased; was a G.poly):
+-- tip 2 px outside the arc, base corners 10 px outside at +-3.4 deg, one cell
+-- per arc radius (arc_k + 7); the cell centre is on the radial at r + 6.
 local STD_RATE = math.rad(3)
 local function std_turn_ref(D, rot)
     -- needs a valid airspeed: with the readout dashed (on the ground, TAS
@@ -205,10 +208,8 @@ local function std_turn_ref(D, rot)
     G.rotate(CX, CY, rot)
     for s = -1, 1, 2 do
         local a = s * b
-        local tx, ty = G.polar(ARC_X, ARC_Y, r + 2, a)
-        local lx, ly = G.polar(ARC_X, ARC_Y, r + 10, a - 3.4)
-        local rx, ry = G.polar(ARC_X, ARC_Y, r + 10, a + 3.4)
-        G.poly(C.green, { tx, ty, rx, ry, lx, ly })
+        local x, y = G.polar(ARC_X, ARC_Y, r + 6, a)
+        G.pic_rot("Std_Turn_Tri", x, y, a, C.green, arc_k + 7)
     end
     G.pop()
 end
@@ -217,7 +218,8 @@ end
 -- green double marks across the arc at the configured bank limit while ESP is
 -- armed; once roll protection engages they turn yellow and move 15 deg in, to
 -- where ESP lets go. Marks: two 3 px lines 4 px apart with a dark edge, from
--- 5 px inside to 11 px outside the arc. `rot` as std_turn_ref.
+-- 5 px inside to 11 px outside the arc (the ESP_Roll_Mark sprite). `rot` as
+-- std_turn_ref.
 -- Arming / disarming animates (real-unit video at 30 fps): 0.25 s after ESP arms (autopilot off) the marks slide up the arc
 -- from 15 deg lower while fading in, 0.17 s; when it disarms (autopilot on)
 -- they slide back down while fading out, 0.12 s.
@@ -289,26 +291,16 @@ local function esp_marks(rot)
     local a0 = (E.armed and E.roll) and (E.roll_limit - 15) or E.roll_limit
     a0 = a0 + (1 - e) * ESP_SLIDE_DEG
     local col = esp_col((E.armed and E.roll) and "E8D820" or "3BBF1A", v)
-    local edge = esp_col("000000", v)
     local r = ARC_R - arc_k
     G.push()
     G.rotate(CX, CY, rot)
-    -- dark edges of all four lines first, then the colour (kGGGkGGGk)
-    for pass = 1, 2 do
-        for s = -1, 1, 2 do
-            local a = s * a0
-            for k = -1, 1, 2 do
-                -- 2 px either side of the radial
-                local ox, oy = G.polar(0, 0, 2, a + 90 * k)
-                local x0, y0 = G.polar(ARC_X + ox, ARC_Y + oy, r - 5, a)
-                local x1, y1 = G.polar(ARC_X + ox, ARC_Y + oy, r + 11, a)
-                if pass == 1 then
-                    G.line(x0, y0, x1, y1, edge, 5)
-                else
-                    G.line(x0, y0, x1, y1, col, 3)
-                end
-            end
-        end
+    -- ESP_Roll_Mark (tools/make_pfd_sprites.py, antialiased; were G.line
+    -- pairs): across the radial kGGGkGGGk, white lines tinted, black edges;
+    -- its centre at r + 3 on the radial
+    for s = -1, 1, 2 do
+        local a = s * a0
+        local x, y = G.polar(ARC_X, ARC_Y, r + 3, a)
+        G.pic_rot("ESP_Roll_Mark", x, y, a, col)
     end
     G.pop()
 end
@@ -321,35 +313,26 @@ end
 -- chevron 50 wide and 33 tall, the two 36 apart; pointing up their tips are
 -- 22 and -14 px from the attitude centre, pointing down 30.5 and -3 px (the
 -- figure shows one frame of each; the real unit may move them).
-local PCH_HALF_W, PCH_RISE, PCH_T = 25, 19, 14
-local PCH_TIPS_UP, PCH_TIPS_DOWN = { 22, -14 }, { 30.5, -3 }
-
--- one chevron: `tip` is its point (the apex pointing up, the vertex down);
--- two arms, each a band PCH_T tall at the tip, running PCH_RISE away from it
-local function chevron(cx, tip, up, half_w, rise, t, col)
-    local s = up and -1 or 1
-    G.poly(col, { cx, tip, cx - half_w, tip + s * rise, cx - half_w, tip + s * (rise + t), cx, tip + s * t })
-    G.poly(col, { cx, tip, cx + half_w, tip + s * rise, cx + half_w, tip + s * (rise + t), cx, tip + s * t })
-end
-
+-- Drawn from ESP_Pitch_Chevrons (tools/make_pfd_sprites.py, antialiased; was
+-- G.poly): each chevron two arms, bands 14 px tall at the tip rising 19 px to
+-- the ends 25 px out, yellow F2D81E on a thin 55 % black edge (so they read on
+-- the sky / ground colours). One cell per direction holds both chevrons at
+-- their pixel positions: up centred on CY - 12, down on CY + 30.
 local function esp_pitch_chevrons()
     if pitch_vis <= 0 then return end
     local up = pitch_dir > 0
-    local fill = esp_col("F2D81E", pitch_vis)
-    local edge = esp_col("000000", pitch_vis * 0.55)
-    for _, dy in ipairs(up and PCH_TIPS_UP or PCH_TIPS_DOWN) do
-        local tip = CY + dy
-        -- a thin dark edge so they read on the sky / ground colours
-        chevron(CX, tip + (up and 1.5 or -1.5), up, PCH_HALF_W + 1.5, PCH_RISE, PCH_T + 3, edge)
-        chevron(CX, tip, up, PCH_HALF_W, PCH_RISE, PCH_T, fill)
-    end
+    G.pic("ESP_Pitch_Chevrons", CX, up and CY - 12 or CY + 30, G.white_alpha(pitch_vis), up and 0 or 1)
 end
 
--- "ALIGNING" on its dark-blue backing (figure 1-4), ~53 px above the horizon
+-- "ALIGNING" (ALIGNING.png: yellow letters with a soft dark halo on a
+-- transparent box), ~53 px above the horizon. Over the attitude it sits on a
+-- dark-blue backing (figure 1-4). On the black KEEP WINGS LEVEL screen
+-- (figure 1-5) the figure has no backing: `black` makes the box opaque black
+-- there (the dark blue showed on black, user report 2026-11-24).
 local align_bg
-local function aligning_label(y)
+local function aligning_label(y, black)
     align_bg = align_bg or G.hex("1C2F7A", 0.9)
-    G.rect(118, y - 8, 201, y + 8, align_bg)
+    G.rect(118, y - 8, 201, y + 8, black and C.black or align_bg)
     G.pic("ALIGNING", 159.5, y)
 end
 
@@ -361,39 +344,27 @@ local function aircraft_symbol()
     G.unclip()
 end
 
--- The aircraft symbol with the attitude failed (Pilot's Guide figure 1-6,
--- AFMS 3-1): a thin amber outline, no black edge. The side bars at their
--- normal place and length but 3 px tall; of each V wing only a sliver along
--- its outer edge, pointed at the tip, ~3 px at the inner end, where the red
--- X (drawn over it) covers the apex. Colour sampled on AFMS 3-1.
-local att_fail_sym
-local function failed_symbol()
-    att_fail_sym = att_fail_sym or G.hex("E0B840")
-    local col = att_fail_sym
-    G.rect(79, 121, 103, 124, col)
-    G.rect(215, 121, 239, 124, col)
-    G.poly(col, { 111, 97, 150, 118.5, 150, 115.5 })
-    G.poly(col, { 207, 97, 168, 115.5, 168, 118.5 })
-end
-
 -- No attitude (Pilot's Guide figures 1-5, 1-6): black, the aircraft symbol,
 -- and either "ATTITUDE FAIL" on a red X or "ALIGNING / KEEP WINGS LEVEL".
 -- No command bars, roll scale, slip or turn rate.
--- ATTITUDE FAIL draws the maroon panel, the failed symbol, the red X (8 px,
--- PG figure 1-6: a 12 px horizontal run at 45 deg) and then the text.
+-- ATTITUDE FAIL draws the maroon panel, the aircraft symbol, the red X (8 px,
+-- PG figure 1-6: a 12 px horizontal run at 45 deg) and then the text. The
+-- symbol is the normal-flight artwork at its normal place (user request
+-- 2026-11-24; figure 1-6 shows a thin amber outline, which as vector lines
+-- looked poor).
 local att_fail_bg
 local function no_attitude(st)
     if st.att_state == "fail" then
         att_fail_bg = att_fail_bg or G.hex("3C1410")
         G.rect(88, 40, 230, 200, att_fail_bg)
-        failed_symbol()
+        aircraft_symbol()
         G.red_x(92, 44, 226, 196, 8)
         local fs = G.rfont("bold", 14)
         G.rstr_c(fs, "ATTITUDE", 159, 178, C.yellow)
         G.rstr_c(fs, "FAIL", 159, 160, C.yellow)
     else
         aircraft_symbol()
-        aligning_label(168)
+        aligning_label(168, true)
         G.rstr_c(G.rfont("bold", 8), "KEEP WINGS LEVEL", 159.5, 148, C.yellow)
     end
 end
@@ -592,8 +563,7 @@ local function heading_banner(magnetometer)
     if magnetometer then
         G.pic("Heading_Fail", 149.5, 227.5)
     else
-        G.line(69, 218, 230, 237, C.red, 3)
-        G.line(69, 237, 230, 218, C.red, 3)
+        G.red_x(69, 218, 230, 237, 3)
         G.rstr_c(G.rfont("bold", 13), "GPS FAIL", 149.5, 221, C.yellow)
     end
 end
@@ -693,13 +663,12 @@ local function heading_tape_body(D, st)
     if trk then
         trk_label_col = trk_label_col or G.hex("B8B8B8")
         G.pic("TRK_Num_Box", 159, 231)
-        G.rstr_c(G.rfont("bold", 8), "TRK", 122, 228, trk_label_col)
+        G.rstr_c(G.rfont("bold", 8), "TRK", 121, 228, trk_label_col, -1)
         G.led("magenta", fmt_hdg(hdg), 149, 233, 0.45)
-        stacked("°", "M", 166, 228, C.magenta, 5)
+        stacked("°", "M", 168, 228, C.magenta, 5)
         if st.valid.hdg_flag then
-            G.rstr_c(G.rfont("bold", 8), "HDG", 185, 228, C.yellow)
-            G.line(172, 226, 198, 237, C.red, 2)
-            G.line(172, 237, 198, 226, C.red, 2)
+            G.rstr_c(G.rfont("bold", 8), "HDG", 187, 228, C.yellow, -1)
+            G.red_x(172, 226, 198, 237, 2)
         end
     else
         -- yellow digits and degree sign while the magnetic heading may be
@@ -806,7 +775,7 @@ function P.gpss_box(D, st, y)
     G.pic("Bug_HDG", 12, y)
     G.line(4, y - 5, 20, y + 5, C.white, 1.5)
     G.line(4, y + 5, 20, y - 5, C.white, 1.5)
-    G.rstr(G.rfont("bold", 8), "GPSS", 25, y - 4, col)
+    G.rstr(G.rfont("bold", 8), "GPSS", 25, y - 4, col, nil, -1)  -- tight: the box is 55 px wide
 end
 
 -- which heading bug to draw: "hollow" (GPSS), "trk" (magenta selected
@@ -1441,15 +1410,25 @@ local function air_fail()
     local fs = G.rfont("bold", 12)
     -- flush: screen edge, tape edge (x 65), top, and the GS / OAT boxes below
     local x0, y0, x1, y1 = 0, bottom_boxes_top() - yoff, 65, 240
+    -- both red X's end on one row at the bottom (user report 2026-11-24): 2 px
+    -- above the higher of the two panel bottoms (the altitude panel's is y 19),
+    -- cut flat there (the butt ends of the two differently slanted X's would
+    -- reach down by different fractions of a pixel); the tops stay 2 px below
+    -- the screen top
+    local xb = math.max(y0, 19 - yoff) + 2
     G.rect(x0, y0, x1, y1, air_fail_bg)
-    G.red_x(x0 + 2, y0 + 2, x1 - 2, y1 - 2, 5)
+    G.clip(x0, xb, x1, y1)
+    G.red_x(x0 + 2, xb, x1 - 2, y1 - 2, 5)
+    G.unclip()
     local cy = (y0 + y1) / 2
     G.vtext(fs, "AIRSPEED", 19, cy, 18, C.yellow)
     G.vtext(fs, "FAIL", 46, cy, 18, C.yellow)
     -- flush with the tape edge (x 234), the screen edge and the baro box (top y 19)
     x0, y0, x1, y1 = 234, 19 - yoff, 320, 240
     G.rect(x0, y0, x1, y1, air_fail_bg)
-    G.red_x(x0 + 2, y0 + 2, x1 - 2, y1 - 2, 5)
+    G.clip(x0, xb, x1, y1)
+    G.red_x(x0 + 2, xb, x1 - 2, y1 - 2, 5)
+    G.unclip()
     cy = (y0 + y1) / 2
     G.vtext(fs, "ALTITUDE", 262, cy, 18, C.yellow)
     G.vtext(fs, "FAIL", 292, cy, 18, C.yellow)
@@ -1634,7 +1613,7 @@ local function boxes_top(D, st, gfc)
         if ndig >= 5 or P.alt_metric() then G.rect(304, 224, 311, 237, C.black) end
         local blink_off = st.alt_alert_t > 0 and (math.floor(st.alt_alert_t * 2.5) % 2 == 1)
         if not blink_off then
-            G.led_field(alert and "yellow_xb" or "cyan_lr", sel, 5, ndig >= 5 and 282 or 278, 231)
+            G.led_field(alert and "yellow_xb" or "cyan_lr", sel, 5, ndig >= 5 and 281 or 278, 231)  -- 281: bolder digits, keep the last 0 off the ft column
         end
         if P.alt_metric() and ndig < 5 then
             alt_unit_cols = alt_unit_cols or { G.hex("95CFDC"), G.hex("E4E137") }
@@ -1661,9 +1640,9 @@ end
 -- ink 228.5..238.5 (the art is centred on y 233.5), active green C.green,
 -- armed white.
 local ap_green
-local function ap_text(str, x, col)
+local function ap_text(str, x, col, tight)
     ap_green = ap_green or C.green
-    G.rstr_c(G.rfont("bold", 10), str, x, 228.5, col or ap_green)
+    G.rstr_c(G.rfont("bold", 10), str, x, 228.5, col or ap_green, tight)
 end
 
 local function word(key, x, fallback, col)
@@ -1873,9 +1852,11 @@ function P.afcs_modes(D, st)
     elseif D.vnav_status == 1 then
         -- the active word is "VNAV" too now: never the same word twice
         if m.vert ~= "VNAV" then va[#va + 1] = "VNAV" end
-    elseif (D.alt_armed ~= 0 or D.alt_hold_status == 1) and m.vert ~= "ALT" then
+    elseif (D.alt_armed ~= 0 or D.alt_hold_status == 1) and m.vert ~= "ALT" and not gs_active then
         -- no ALTS while holding an altitude: nothing to capture (real unit,
-        -- FD + ALT = "ROL | ALT 660ft"); X-Plane keeps alts_armed set
+        -- FD + ALT = "ROL | ALT 660ft"); X-Plane keeps alts_armed set.
+        -- No ALTS with GS / GP active either: PG table 3-4 note 1 arms ALTS only
+        -- from PIT / VS / IAS / TO / GA / VNAV (GA after GS arms it again)
         va[#va + 1] = "ALTS"
     end
     -- ALTS capture (P.cap, our rule above): shown as green ALTS with ALT
@@ -1923,7 +1904,11 @@ end
 
 -- one annunciation word. style: "active" (green), "armed" (white),
 -- "reverse" (green box, dark text: automatic transition), "caution" (yellow
--- text: mode lost), "box" (fg on a bg box: AFCS / AP / PFT / PTRIM)
+-- text: mode lost), "box" (fg on a bg box: AFCS / AP / PFT / PTRIM).
+-- Boxes fill the bar's black inside, y 228..239: AP_Bar (14 px, centred on
+-- 233.5) has its grey frame lines on 226.5..227.5 and 239.5..240.5, so a box
+-- reaching 227 / 240 covered them and hung out of the bar (user report
+-- 2026-11-24, the red AP alert).
 -- a word sprite centred on (x, 233.5) with its corner snapped to whole
 -- pixels: centred on a half pixel (AP at x 118.5, all 10 px tall words at
 -- y 233.5) X-Plane filters it across two pixels and it looks squashed
@@ -1954,13 +1939,13 @@ local function afcs_word(w, x, style, fg, bg)
             ap_text(w, x, a < 1 and G.white_alpha(a) or c.white)
         end
     elseif style == "reverse" then
-        G.rect(x - half, 227, x + half, 240, c.green)
-        ap_text(w, x, c.dark)
+        G.rect(x - half, 228, x + half, 239, c.green)
+        ap_text(w, x, c.dark, -1)   -- boxed words: no letter spacing, the box is sized to the old width
     elseif style == "caution" then
         ap_text(w, x, c.yellow)
     elseif style == "box" then
-        G.rect(x - half, 227, x + half, 240, bg)
-        ap_text(w, x, fg)
+        G.rect(x - half, 228, x + half, 239, bg)
+        ap_text(w, x, fg, -1)
     end
 end
 
@@ -2140,8 +2125,7 @@ local function ap_bar(D, st, gfc, show_modes, m)
         -- AP not available (servos failed, no autopilot power, preflight test
         -- failed): yellow + red X
         afcs_word("AP", X_AP, "caution")
-        G.line(X_AP - 9, 228, X_AP + 9, 239, c.red, 2)
-        G.line(X_AP - 9, 239, X_AP + 9, 228, c.red, 2)
+        G.red_x(X_AP - 9, 228, X_AP + 9, 239, 2, c.red)
     elseif pft == 1 or (pft == nil and gfc and up < cfg.afcs_pft_s) then
         afcs_word("PFT", X_AP, "box", c.black, c.white)
     elseif fl.disc_abnormal then
@@ -2168,8 +2152,7 @@ local function ap_bar(D, st, gfc, show_modes, m)
     elseif D.servos_failed or D.ap_has_power == 0 or D.yd_failed then
         -- YD not available (servos failed / no AP power): yellow + red X
         afcs_word("YD", X_YD, "caution")
-        G.line(X_YD - 9, 228, X_YD + 9, 239, c.red, 2)
-        G.line(X_YD - 9, 239, X_YD + 9, 228, c.red, 2)
+        G.red_x(X_YD - 9, 228, X_YD + 9, 239, 2, c.red)
     else
         local on, box = disc_phase(fl.yd_start, fl.yd_until, st)
         if on then
@@ -2183,25 +2166,46 @@ end
 -- TRIM UP / TRIM DOWN (Pilot's Guide 3.4.1, figures 3-21 / 3-22): black on
 -- yellow, centred below the aircraft symbol.
 -- X-Plane's autopilot_trim_up / _down annunciators chatter in level flight
--- (both within a second; user report), so each direction is
--- integrated every frame (P.update, simulator time): +dt while it is lit,
--- -dt while not, kept in 0..TRIM_MAX_S. Shown from TRIM_ON_S, hidden again
--- below TRIM_OFF_S; a direction lit only part of the time never builds up.
-local TRIM_ON_S, TRIM_OFF_S, TRIM_MAX_S = 2.0, 0.5, 3.0
+-- (both within a second; user report) and are lit whenever autotrim runs, but
+-- the real alert (PG 3.4.1) means the AP has run out of elevator authority.
+-- QA 2026-12-02, rule measured in the sim (_work/qa_fix_2026-12-02/sim): X-Plane
+-- puts the annunciator OUT once the trim reaches the stop (~0.99), so it is lit
+-- beyond 0.9 for only ~2 s. A direction therefore counts while the AP is on,
+-- elevator_trim is at / beyond P.TRIM_STOP in that direction AND the annunciator
+-- is lit now or was lit within P.TRIM_MEMORY_S. Each direction is integrated
+-- every frame (P.update, simulator time): +dt while it counts, -dt while not,
+-- kept in 0..P.TRIM_MAX_S; shown from P.TRIM_ON_S, hidden again below
+-- P.TRIM_OFF_S. Once shown it stays (counts) while the trim stays beyond the
+-- stop and the AP is on, even with the annunciator dark; it fades 0.5 s after
+-- the trim comes back inside the stop, and goes at once when the AP is off
+-- (servos_on, the AP field's own signal).
+--   P.TRIM_UP_SIGN  sign of elevator_trim at the stop that "TRIM UP" asks for:
+--                   +1 (confirmed in the sim 2026-12-02: TRIM UP lit while the
+--                   trim runs +, nose-up); -1 would flip both directions.
+-- (state lives on P: the file is near LuaJIT's 200 top-level-local limit)
+P.TRIM_STOP, P.TRIM_UP_SIGN, P.TRIM_MEMORY_S = 0.9, 1, 3.0
+P.TRIM_ON_S, P.TRIM_OFF_S, P.TRIM_MAX_S = 1.0, 0.5, 1.0
 function P.trim_update(D, st, dt)
     local t = st.trim
     if t == nil or st.mode < Sys.PFD then
-        t = { up = 0, dn = 0, shown = nil }
+        t = { up = 0, dn = 0, shown = nil, mem_up = 1e9, mem_dn = 1e9 }
         st.trim = t
     end
     dt = U.clamp(dt or 0, 0, 0.5)
-    t.up = U.clamp(t.up + ((D.trim_up ~= 0) and dt or -dt), 0, TRIM_MAX_S)
-    t.dn = U.clamp(t.dn + ((D.trim_down ~= 0) and dt or -dt), 0, TRIM_MAX_S)
-    if t.shown == "up" and t.up < TRIM_OFF_S then t.shown = nil end
-    if t.shown == "dn" and t.dn < TRIM_OFF_S then t.shown = nil end
+    local ap = D.servos_on ~= 0
+    local et = (D.elev_trim or 0) * P.TRIM_UP_SIGN          -- > 0: toward the "TRIM UP" stop
+    t.mem_up = (D.trim_up ~= 0) and 0 or math.min(t.mem_up + dt, 1e9)
+    t.mem_dn = (D.trim_down ~= 0) and 0 or math.min(t.mem_dn + dt, 1e9)
+    local up_ok = ap and et >= P.TRIM_STOP and (t.mem_up <= P.TRIM_MEMORY_S or t.shown == "up")
+    local dn_ok = ap and et <= -P.TRIM_STOP and (t.mem_dn <= P.TRIM_MEMORY_S or t.shown == "dn")
+    if not ap then t.up, t.dn, t.shown, t.mem_up, t.mem_dn = 0, 0, nil, 1e9, 1e9 end   -- AP off: forget it all
+    t.up = U.clamp(t.up + (up_ok and dt or -dt), 0, P.TRIM_MAX_S)
+    t.dn = U.clamp(t.dn + (dn_ok and dt or -dt), 0, P.TRIM_MAX_S)
+    if t.shown == "up" and t.up < P.TRIM_OFF_S then t.shown = nil end
+    if t.shown == "dn" and t.dn < P.TRIM_OFF_S then t.shown = nil end
     if t.shown == nil then
-        if t.up >= TRIM_ON_S and t.up >= t.dn then t.shown = "up"
-        elseif t.dn >= TRIM_ON_S then t.shown = "dn" end
+        if t.up >= P.TRIM_ON_S and t.up >= t.dn then t.shown = "up"
+        elseif t.dn >= P.TRIM_ON_S then t.shown = "dn" end
     end
 end
 

@@ -97,6 +97,7 @@ local REFS = {
     trim_fail    = "sim/cockpit2/autopilot/autopilot_trim_fail",
     trim_up      = "sim/cockpit2/annunciators/autopilot_trim_up",
     trim_down    = "sim/cockpit2/annunciators/autopilot_trim_down",
+    elev_trim    = "sim/cockpit2/controls/elevator_trim",       -- ratio -1..1, + = nose-up trim
     rel_otto     = "sim/operation/failures/rel_otto",
     rel_servos   = "sim/operation/failures/rel_auto_servos",
     hdg_bug      = "sim/cockpit2/autopilot/heading_dial_deg_mag_pilot",
@@ -379,6 +380,7 @@ function Sim.read()
     D.trim_fail   = geti(H.trim_fail, 0)
     D.trim_up     = geti(H.trim_up, 0)
     D.trim_down   = geti(H.trim_down, 0)
+    D.elev_trim   = getf(H.elev_trim, 0)
     D.otto_failed = geti(H.rel_otto, 0) == 6
     D.servos_failed = geti(H.rel_servos, 0) == 6
     D.hdg_bug     = U.wrap360(getf(H.hdg_bug, 0))

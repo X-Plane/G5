@@ -686,7 +686,10 @@ local function draw_page(s, D)
         local r = rows[i]
         local top = ROW_TOP - (i - first - 1) * PITCH
         local yb = top - 13
-        G.rstr(fs, r.label, 12, yb, C.white)
+        -- a long label on a row with a value cell (starts at CELL_X0): take the
+        -- letter spacing back so it stays clear of the cell
+        local tile = r.kind ~= "info" and r.kind ~= "status" and r.kind ~= "action" and r.kind ~= "demo" and r.kind ~= "back"
+        G.rstr(fs, r.label, 12, yb, C.white, nil, (tile and G.rstr_w(fs, r.label) > 176) and -1 or nil)
         local cx = (CELL_X0 + CELL_X1) / 2
         if r.kind == "info" then
             G.rstr(fs, r.get(D), CELL_X1 - 4, yb, C.grey, G.JR)
