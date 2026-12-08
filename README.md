@@ -6,6 +6,8 @@ A Garmin G5 electronic flight instrument (PFD and HSI) for X-Plane 12, drawn liv
 
 Requires X-Plane 12.4.4 beta 4 or later and the xLua 2.0 runtime in the aircraft.
 
+When you attach `3D/G5.obj` (and `3D/G5_2.obj` for a second unit) in Plane Maker, tick **clickable** for it: X-Plane then clicks the knob and the power button itself, with green click regions (tested on X-Plane 12.4.4). Without it, the plugin picks the clicks itself; see the manual.
+
 ESP comes from a separate package, AFCS_ESP, published in the GMC 507 repository: [X-Plane/GMC-507](https://github.com/X-Plane/GMC-507) (folder `AFCS_ESP`, or `AFCS_ESP_v1.0.zip` under [Release v1.0](https://github.com/X-Plane/GMC-507/releases/tag/v1.0)). The G5 works without it; the ESP items are then not shown.
 
 Released under the MIT License (see [LICENSE](LICENSE)).

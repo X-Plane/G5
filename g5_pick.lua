@@ -686,6 +686,12 @@ function P.load(obj_path, acf_path)
             s.on, s.why = false, "slot is the cockpit object (native clicks)"
         elseif injected and config.pick_mode ~= 2 then
             s.on, s.why = false, "cockpit object already has the G5 click regions"
+        elseif (flags % 32768) >= 16384 then   -- in every mode: plugin picking here would double-trigger
+            -- Plane Maker "clickable" box (bit 14 = 16384): X-Plane 12.4.4 handles the
+            -- ATTR_manip_* of this attached object itself
+            s.on, s.why = false, "slot is clickable (native clicks)"
+            log(string.format("pick: unit %d slot %d is clickable (_obj_flags 16384), X-Plane handles the clicks; plugin picking off",
+                string.lower(obj_path):match("g5_2%.obj$") and 2 or 1, n))
         end
         slots[#slots + 1] = s
         log(string.format("pick: %s slot %d at (%.3f, %.3f, %.3f) m from CG: %s", obj_path, n,
