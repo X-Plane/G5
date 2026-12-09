@@ -26,16 +26,56 @@ end
 
 G.C = {}
 
+-- The popup screen's colour grade (Eric 2026-12-08: the popup looked deeper
+-- blue and harder than the 3D screen, which X-Plane's exposure lifts): while
+-- it is on, every colour made here is drawn as its graded twin (made once,
+-- on first use). Images keep their own colours (their tint is white).
+local COMP, CORR, n_comp = {}, {}, 0
+local GRADE = nil                  -- function(v) -> v', per channel, while on
+local LAST_GRADE = nil             -- the grade CORR was made for
+-- reg: register it (the palette, hex(): made once; G.rgba only while the grade
+-- is on, so the bezel's per-frame animated colours do not fill COMP)
+local function mk(r, g, b, a, reg)
+    local c = XPLMMakeColor(r, g, b, a or 1)
+    if reg and COMP[c] == nil and n_comp < 8192 then
+        COMP[c], n_comp = { r, g, b, a or 1 }, n_comp + 1
+    end
+    return c
+end
+-- the colour to draw with
+local function gc(col)
+    if GRADE == nil or col == nil then return col end
+    local m = CORR[col]
+    if m ~= nil then return m end
+    local c = COMP[col]
+    if c == nil then return col end
+    m = XPLMMakeColor(GRADE(c[1]), GRADE(c[2]), GRADE(c[3]), c[4])
+    CORR[col] = m
+    return m
+end
+G.gc = gc
+-- f: nil (off) or a per-channel function; a different f drops the graded twins
+function G.set_grade(f)
+    if f ~= nil and f ~= LAST_GRADE then
+        CORR, LAST_GRADE = {}, f
+    end
+    GRADE = f
+end
+
 local function hex(h, a)
     local r = tonumber(string.sub(h, 1, 2), 16) / 255
     local g = tonumber(string.sub(h, 3, 4), 16) / 255
     local b = tonumber(string.sub(h, 5, 6), 16) / 255
-    return XPLMMakeColor(r, g, b, a or 1)
+    return mk(r, g, b, a, true)
 end
 G.hex = hex
 
 function G.rgba(r, g, b, a)
-    return XPLMMakeColor(r, g, b, a or 1)
+    return mk(r, g, b, a, GRADE ~= nil)
+end
+-- a colour made once and kept (cached by the caller): always graded on the popup
+function G.rgba_pal(r, g, b, a)
+    return mk(r, g, b, a, true)
 end
 
 -- Palette sampled from the G5 PNG artwork (cockpit_3d/generic/G5).
@@ -72,7 +112,7 @@ function G.init_colors()
     C.ground     = hex("906020")
     C.blue_logo  = hex("1A7AD0")
     C.fade = {}
-    for i = 0, 20 do C.fade[i] = XPLMMakeColor(0, 0, 0, i / 20) end
+    for i = 0, 20 do C.fade[i] = mk(0, 0, 0, i / 20, true) end
 end
 
 -- alpha-scaled black, cached in 1/20 steps
@@ -188,7 +228,7 @@ local function rf_glyph(fs, gl, px, base, col)
     if not free_y then base = math.floor(base + 0.5) end
     local l = (px - fs.ox) * S
     local b = (base - fs.oy) * S
-    XPLMTextureAtlasDrawIn(G.atlas, fs.base + gl[1], col, l, b + fs.ch * S, l + fs.cw * S, b)
+    XPLMTextureAtlasDrawIn(G.atlas, fs.base + gl[1], gc(col), l, b + fs.ch * S, l + fs.cw * S, b)
 end
 G.rf_glyph = rf_glyph
 
@@ -316,7 +356,7 @@ function G.text_rot(str, x, y, size, col, angle, just, font)
         local gl = fs.g[cps[k]]
         if gl then
             -- glyph origin rotated about the anchor; pivot = origin inside the cell
-            XPLMTextureAtlasDrawScaled(G.atlas, fs.base + gl[1], col, (x + pen * ca) * S, (y + pen * sa) * S,
+            XPLMTextureAtlasDrawScaled(G.atlas, fs.base + gl[1], gc(col), (x + pen * ca) * S, (y + pen * sa) * S,
                 fs.ox, fs.oy, S, S, -angle)
             pen = pen + gl[2]
         end
@@ -357,12 +397,12 @@ function G.rect(x0, y0, x1, y1, col)
     v[2].x, v[2].y = x0 * S, y1 * S
     v[3].x, v[3].y = x1 * S, y1 * S
     v[4].x, v[4].y = x1 * S, y0 * S
-    XPLMPolygon(col, v, 4)
+    XPLMPolygon(gc(col), v, 4)
 end
 
 function G.box(x0, y0, x1, y1, col, w)
     local v, n = verts({ x0, y0, x0, y1, x1, y1, x1, y0 })
-    XPLMLineLoopWithWidth(col, (w or 1) * S, v, n)
+    XPLMLineLoopWithWidth(gc(col), (w or 1) * S, v, n)
 end
 
 -- filled box with an outline
@@ -374,7 +414,7 @@ end
 -- convex polygon only
 function G.poly(col, flat)
     local v, n = verts(flat)
-    XPLMPolygon(col, v, n)
+    XPLMPolygon(gc(col), v, n)
 end
 
 -- {x, y, color, x, y, color, ...}
@@ -389,7 +429,7 @@ function G.polyc(list)
         end
         v.x = list[3 * i - 2] * S
         v.y = list[3 * i - 1] * S
-        v.color = list[3 * i]
+        v.color = gc(list[3 * i])
     end
     for i = n + 1, #cbuf do cbuf[i] = nil end
     XPLMPolygonc(cbuf, n)
@@ -397,28 +437,28 @@ end
 
 function G.line(x0, y0, x1, y1, col, w)
     local v, n = verts({ x0, y0, x1, y1 })
-    XPLMLinesWithWidth(col, (w or 1) * S, v, n)
+    XPLMLinesWithWidth(gc(col), (w or 1) * S, v, n)
 end
 
 -- disconnected segments
 function G.lines(col, w, flat)
     local v, n = verts(flat)
-    XPLMLinesWithWidth(col, (w or 1) * S, v, n)
+    XPLMLinesWithWidth(gc(col), (w or 1) * S, v, n)
 end
 
 function G.strip(col, w, flat)
     local v, n = verts(flat)
-    XPLMLineStripWithWidth(col, (w or 1) * S, v, n)
+    XPLMLineStripWithWidth(gc(col), (w or 1) * S, v, n)
 end
 
 function G.loop(col, w, flat)
     local v, n = verts(flat)
-    XPLMLineLoopWithWidth(col, (w or 1) * S, v, n)
+    XPLMLineLoopWithWidth(gc(col), (w or 1) * S, v, n)
 end
 
 function G.dashed(x0, y0, x1, y1, col, dash, w)
     local v, n = verts({ x0, y0, x1, y1 })
-    XPLMLinesStipple(col, v, n, (dash or 4) * S, (w or 1) * S)
+    XPLMLinesStipple(gc(col), v, n, (dash or 4) * S, (w or 1) * S)
 end
 
 local function circle_pts(cx, cy, r, seg, a0, a1)
@@ -699,11 +739,21 @@ function G.white_alpha(a)
     return WHITE_A[i]
 end
 
+-- the atlas index of an image: while the popup grade is on, its graded copy
+-- (Textures/Popup_Grade/<key>.png, tools/make_popup_graded.py) where there is one
+local function img_of(key)
+    if GRADE ~= nil then
+        local g = G.img["Popup_Grade/" .. key]
+        if g ~= nil then return g end
+    end
+    return G.img[key]
+end
+
 -- stretched into a box (x0,y0 bottom-left .. x1,y1 top-right)
 function G.image(key, x0, y0, x1, y1, tint, frame)
-    local i = G.img[key]
+    local i = img_of(key)
     if i == nil then return false end
-    XPLMTextureAtlasDrawIn(G.atlas, i + (frame or 0), tint or white(), x0 * S, y1 * S, x1 * S, y0 * S)
+    XPLMTextureAtlasDrawIn(G.atlas, i + (frame or 0), gc(tint) or white(), x0 * S, y1 * S, x1 * S, y0 * S)
     return true
 end
 
@@ -718,19 +768,29 @@ G.pic = G.image_c
 
 -- scaled by k, centred on (cx, cy) (texture-filtered: for small icons)
 function G.pic_k(key, cx, cy, k, tint, frame)
-    local i = G.img[key]
+    local i = img_of(key)
     if i == nil then return false end
     local s = G.size[key]
-    XPLMTextureAtlasDrawScaled(G.atlas, i + (frame or 0), tint or white(), cx * S, cy * S, s[1] / 2, s[2] / 2, S * k, S * k, 0)
+    XPLMTextureAtlasDrawScaled(G.atlas, i + (frame or 0), gc(tint) or white(), cx * S, cy * S, s[1] / 2, s[2] / 2, S * k, S * k, 0)
     return true
 end
 
 -- native size, rotated clockwise by deg about its centre placed at (cx, cy)
 function G.pic_rot(key, cx, cy, deg_cw, tint, frame)
-    local i = G.img[key]
+    local i = img_of(key)
     if i == nil then return false end
     local s = G.size[key]
-    XPLMTextureAtlasDrawScaled(G.atlas, i + (frame or 0), tint or white(), cx * S, cy * S, s[1] / 2, s[2] / 2, S, S, deg_cw)
+    XPLMTextureAtlasDrawScaled(G.atlas, i + (frame or 0), gc(tint) or white(), cx * S, cy * S, s[1] / 2, s[2] / 2, S, S, deg_cw)
+    return true
+end
+
+-- scaled by k and rotated clockwise by deg about its centre placed at (cx, cy)
+-- (the popup's sprites: images at k = 1 / their px per design unit)
+function G.pic_rot_k(key, cx, cy, k, deg_cw, tint, frame)
+    local i = img_of(key)
+    if i == nil then return false end
+    local s = G.size[key]
+    XPLMTextureAtlasDrawScaled(G.atlas, i + (frame or 0), gc(tint) or white(), cx * S, cy * S, s[1] / 2, s[2] / 2, S * k, S * k, deg_cw or 0)
     return true
 end
 

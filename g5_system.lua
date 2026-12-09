@@ -489,6 +489,8 @@ end
 -- dt is simulator time (frozen while paused or in replay, scaled with time
 -- acceleration; see G5.lua tick); real_dt is wall-clock time (boot, fade)
 function Sys.update(dt, D, real_dt)
+    -- how long since the 3D screen last reported its light (see screen_brightness)
+    st.ambient_age = (st.ambient_age or 0) + (real_dt or dt)
     update_power(dt, D, real_dt or dt)
     update_battery(dt, D)
     update_backlight(dt, D)
@@ -514,11 +516,16 @@ end
 -- Auto uses Sys.auto_level(). The result also drives the knob ring glow.
 st.ambient = 1
 st.screen_ratio = 0
+local POPUP_ADAPT = 0.25
 function Sys.screen_brightness(ambient, no_store)
-    local amb = (ambient ~= nil) and U.clamp(ambient, 0, 1) or st.ambient
+    -- the popup (no_store) takes the 3D unit's light, so both screens match
+    -- (Eric 2026-12-08); its own ambient while the 3D screen reports none
+    -- (not yet, or not for a second: the 3D unit not drawn)
+    local own = not no_store or (st.ambient_age or 1e9) > 1.0
+    local amb = (ambient ~= nil and own) and U.clamp(ambient, 0, 1) or st.ambient
     -- the light is read while the unit is off too: the photocell starts from
     -- the light at power-up, not from the last value seen while it was on
-    if not no_store then st.ambient = amb end
+    if not no_store then st.ambient, st.ambient_age = amb, 0 end
     if st.mode == Sys.OFF then
         if not no_store then st.screen_ratio = 0 end
         return 0
@@ -530,10 +537,24 @@ function Sys.screen_brightness(ambient, no_store)
     if st.bright_auto and (cfg.backlight_filter_s or 0) > 0 and st.photocell then amb = st.photocell end
     local base = math.max(amb, cfg.ambient_min)
     if no_store then
+        -- the popup is shown without X-Plane's exposure: in the dark the eye
+        -- adaptation makes the 3D screen look much less dimmed than its level
+        -- (12-09 shots, night, Auto at about 0.64 of 100 %: 3D white 216 of
+        -- 241, popup 153 of 240). So below the 100 % level the popup dims by
+        -- (level / 100 %) ^ POPUP_ADAPT, about as much as the 3D unit appears
+        -- to (Eric 12-09); at 100 % both are as before
         local level = st.bright_auto and Sys.auto_level() or st.backlight
-        return U.clamp(base * 2 ^ ((level - cfg.backlight_neutral) / cfg.backlight_doubling), 0, 1)
+        local full = U.clamp(base * 2 ^ ((1 - cfg.backlight_neutral) / cfg.backlight_doubling), 0, 1)
+        local r = U.clamp(base * 2 ^ ((level - cfg.backlight_neutral) / cfg.backlight_doubling), 0, 1)
+        if full <= 0 then return r end
+        -- by day the 3D screen looks as dim as its level (no adaptation): the
+        -- softening fades in with the dark (review 12-09)
+        local e = 1 - (1 - POPUP_ADAPT) * (1 - math.sqrt(U.clamp(base, 0, 1)))
+        return full * (r / full) ^ e
     end
     local level = st.bright_auto and Sys.auto_level() or st.backlight
+    st.screen_base = base         -- (with screen_full: for the tests)
+    st.screen_full = U.clamp(base * 2 ^ ((1 - cfg.backlight_neutral) / cfg.backlight_doubling), 0, 1)
     st.screen_ratio = U.clamp(base * 2 ^ ((level - cfg.backlight_neutral) / cfg.backlight_doubling), 0, 1)
     return st.screen_ratio
 end

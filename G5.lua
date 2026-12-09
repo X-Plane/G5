@@ -348,6 +348,29 @@ local U   = load_module("g5_util")
 local G   = load_module("g5_gfx")
 local Sim = load_module("g5_sim")
 local Esp = load_module("g5_esp")
+-- eased movement of the 3D bezel parts (power button, knob push, knob turn):
+-- a byte-for-byte copy of the E5 project's efd_motion.lua, the motion feel
+-- shared by all devices (2026-12-07). Tune it there, not here.
+local Motion = load_module("g5_motion")
+local KNOB_DEG_PER_CLICK = 18   -- 20 detents per turn (knob_turn_val 0.05 per click)
+-- the popup's G5 face (g5_bezel.lua, generated with Textures/Popup_*.png by
+-- tools/render_popup_bezel.py): 1x px, origin bottom-left, y up. The popup
+-- device is px x those (x screen_scale) and its screen is drawn px x as large
+-- (Eric 2026-12-08: a sharp frame, the screen's pixels scaled evenly)
+local BZ_DEFAULT = { px = 3, bezel_w = 389, bezel_h = 411, screen_x = 34, screen_y = 103,
+    knob_x = 316.3, knob_y = 37.1, knob_r = 22.4, knob_sprite = 56, shadow_sprite = 72,
+    power_x = 54.1, power_y = 40.6, power_r = 18.6, power_sprite = 48,
+    ring_x = 316.3, ring_y = 37.1, ring_sprite = 64 }
+local okbz, BZ = pcall(load_module, "g5_bezel")
+if not okbz or type(BZ) ~= "table" then BZ = BZ_DEFAULT end
+for k, v in pairs(BZ_DEFAULT) do      -- a key missing or not a number: the default
+    if type(BZ[k]) ~= "number" then BZ[k] = v end
+end
+BZ.px = math.floor(BZ.px)
+if not (BZ.px >= 1 and BZ.px <= 8) then BZ.px = BZ_DEFAULT.px end   -- NaN / inf / out of range
+
+-- the popup device's px per design unit
+local function popup_px(u) return BZ.px * u.cfg.screen_scale end
 
 -- per-unit modules: every call runs the file again, so each unit gets its own
 -- module state (require would hand back the cached first instance)
@@ -645,6 +668,10 @@ local function make_unit(n)
         end,
     }
     u.st = u.Sys.st
+    -- 3D bezel motion; st.pwr_anim / knob_push_anim (0 up .. 1 down) and
+    -- knob_val (0 .. 1 = one turn) are what the OBJ's datarefs show
+    u.motion = { pwr = Motion.press(), push = Motion.press(), turn = Motion.knob(0) }
+    u.st.pwr_anim, u.st.knob_push_anim, u.st.knob_val = 0, 0, 0
     u.st.batt_pct = u.cfg.battery_initial_pct
     load_state(u)
     u.Sys.reset()
@@ -760,6 +787,16 @@ end
 -- Drawing
 -----------------------------------------------------------------------------
 
+-- The popup screen's look against the 3D one (Eric 2026-12-08: deeper blue,
+-- harder, no screen texture): X-Plane shows the 3D screen through its
+-- exposure, lighter and softer. Fitted to a daylight screenshot at full
+-- backlight (sky, ground, white, yellow of both): each colour channel
+-- ^ POPUP_GAMMA. Black stays black (Eric 2026-12-09: the HSI page's black
+-- turned grey and striped with a lifted black; the 3D screen's lifted black
+-- is X-Plane's daylight exposure, not the screen's).
+local POPUP_GAMMA = 0.8      -- (0.68 fitted to one shot overshot in the 12-09 sim shots)
+local function popup_grade(v) return (v > 0) and v ^ POPUP_GAMMA or 0 end
+
 -- The 3D device framebuffer spans the whole 2:1 texture of G5.obj; the screen
 -- UV island is where the 320x240 content goes. The popup device shows its
 -- framebuffer as is, so it is exactly 320x240.
@@ -842,7 +879,8 @@ local function draw_screen(u, ref)
 
     -- LCD column structure: thin dark lines over the emitted image, so they
     -- scale with the screen brightness and vanish with the image when it is off
-    if ref == "3d" and cfg.lcd_lines > 0 and cfg.test_pattern == 0 then
+    -- (the popup has them too, Eric 2026-12-08: the 3D screen's look)
+    if cfg.lcd_lines > 0 and cfg.test_pattern == 0 then
         local col = G.black_alpha(cfg.lcd_lines)
         local step = math.max(2, math.floor(cfg.lcd_period))
         for x = step - 1, DESIGN_W - 1, step do
@@ -860,7 +898,18 @@ end
 
 -- refcon: { unit, "3d" | "popup" }
 local function screen_draw_cb(ref)
+    -- the popup's screen: BZ.px device px per screen px (scaled evenly), its
+    -- colours graded to the 3D screen's look (popup_grade)
+    local popup = ref[2] == "popup"
+    if popup then
+        G.set_scale(popup_px(ref[1]))
+        G.set_grade(popup_grade)
+    end
     local ok, err = pcall(draw_screen, ref[1], ref[2])
+    if popup then
+        G.set_grade(nil)
+        G.set_scale(ref[1].cfg.screen_scale)
+    end
     if not ok then
         report_error("draw", err)
         -- keep the transform / scissor stacks balanced after a failure
@@ -868,9 +917,156 @@ local function screen_draw_cb(ref)
     end
 end
 
+-- The popup is the G5's face (Popup_Bezel.png, see-through outside its rounded
+-- edge, the screen area black: X-Plane lays the screen over it). The knob and
+-- the power button cap are sprites of their own, moved by the same motion
+-- values as the 3D ones (g5_motion): the knob turns with knob_turn_val
+-- (clockwise as it grows, like the OBJ) and both darken and sink a little as
+-- they are pushed in; the knob's shadow tightens. The knob's ring glows with
+-- knob_ring_brightness (Popup_Ring_Lit, added over the unlit ring); the light
+-- on the knob (Popup_Knob_Light, a top highlight) stays put while the knob
+-- turns under it. The images are BZ.px px per design unit; everything is
+-- drawn at that scale (sharp at 1:1). Without the images: a black box.
+-- knob ring glow (the 3D ring's ATTR_light_level, laminar/g5/knob_ring_brightness,
+-- and the popup's Popup_Ring_Lit): the backlight level, not the ambient-scaled
+-- screen ratio, which falls to ~0.002 at night and left the ring dark; 0 while
+-- the unit is off
+local function ring_brightness(st)
+    if (st.screen_ratio or 0) <= 0 then return 0 end
+    return U.clamp(tonumber(st.backlight) or 0, 0, 1)
+end
+
+-- The popup face's shade (1 = the image as rendered) by day and at full
+-- night, as GTX327's popup does it (Eric 2026-12-08: as dark as the 3D unit
+-- at night): the face, knob and power cap follow the light the 3D unit is in
+-- (X-Plane's ambient level, st.ambient, the 3D screen's own); the ring's glow
+-- is the unit's lamp and is drawn over the shaded face as bright as the 3D one.
+local POPUP_DAY_SHADE, POPUP_NIGHT_SHADE = 1.0, 0.22
+local function popup_shade(st)
+    local a = U.clamp(tonumber(st.ambient) or 1, 0, 1)
+    return POPUP_NIGHT_SHADE + (POPUP_DAY_SHADE - POPUP_NIGHT_SHADE) * math.sqrt(a)
+end
+
+local function draw_popup_layers(u)
+    local st = u.st
+    G.reset_clip()
+    G.set_origin(0, 0)
+    local sh = popup_shade(st)
+    if not G.image("Popup_Bezel", 0, 0, BZ.bezel_w, BZ.bezel_h, G.rgba(sh, sh, sh, 1)) then
+        G.rect(0, 0, BZ.bezel_w, BZ.bezel_h, G.C.black)
+        return
+    end
+    local q = 1 / BZ.px
+    local p = U.clamp(tonumber(st.pwr_anim) or 0, 0, 1)
+    local k = (1 - 0.25 * p) * sh
+    G.pic_k("Popup_Power", BZ.power_x, BZ.power_y - 0.5 * p, q * (1 - 0.04 * p), G.rgba(k, k, k, 1))
+    local ring = ring_brightness(st)
+    if ring > 0.002 then
+        G.pic_k("Popup_Ring_Lit", BZ.ring_x, BZ.ring_y, q, G.rgba(1, 1, 1, ring))
+    end
+    p = U.clamp(tonumber(st.knob_push_anim) or 0, 0, 1)
+    local cy = BZ.knob_y - 0.5 * p
+    G.pic_k("Popup_Knob_Shadow", BZ.knob_x - (1 - 0.5 * p), BZ.knob_y - (3 - 1.5 * p),
+        q * (1 - 0.06 * p), G.rgba(1, 1, 1, 0.6 - 0.2 * p))
+    k = (1 - 0.15 * p) * sh
+    G.pic_rot_k("Popup_Knob", BZ.knob_x, cy, q, 360 * (tonumber(st.knob_val) or 0), G.rgba(k, k, k, 1))
+    G.pic_k("Popup_Knob_Light", BZ.knob_x, cy, q, G.rgba(1, 1, 1, (1 - 0.3 * p) * sh))
+end
+
+local function draw_popup_bezel(u)
+    G.set_scale(popup_px(u))
+    local ok, err = pcall(draw_popup_layers, u)
+    G.set_scale(u.cfg.screen_scale)
+    if not ok then error(err, 0) end
+end
+
 local function bezel_draw_cb(r, g, b, ref)
+    if ref[2] == "popup" then
+        local ok, err = pcall(draw_popup_bezel, ref[1])
+        if not ok then
+            report_error("bezel", err)
+            pcall(G.unwind)
+        end
+        return
+    end
     G.rect(0, 0, DESIGN_W, DESIGN_H, G.C.black)
 end
+
+-- The popup's knob and power button: the same commands as the 3D click
+-- regions. A click on the knob's middle pushes it, on its left / right half
+-- turns it (held: the command is held, so a held push syncs like the 3D
+-- knob), the wheel over it turns it; a click on the power button presses it
+-- (held: the power-off countdown). Anywhere else the click is X-Plane's (it
+-- drags the window). x, y: popup device px (BZ.px x screen_scale per unit).
+local POPUP_CMD = { push = "press_knob", left = "knob_left", right = "knob_right", power = "power_press_knob" }
+local POPUP_CURSOR = { push = "xplm_CursorHandle", left = "xplm_CursorRotateMediumLeft",
+    right = "xplm_CursorRotateMediumRight", power = "xplm_CursorHandle" }
+
+-- popup px -> "push" | "left" | "right" | "power" | nil
+local function popup_part(u, x, y)
+    local s = popup_px(u)
+    x, y = x / s, y / s
+    local dx, dy = x - BZ.knob_x, y - BZ.knob_y
+    local d = math.sqrt(dx * dx + dy * dy)
+    if d <= BZ.knob_r + 3 then
+        if d <= 0.45 * BZ.knob_r then return "push" end
+        return (dx < 0) and "left" or "right"
+    end
+    dx, dy = x - BZ.power_x, y - BZ.power_y
+    if dx * dx + dy * dy <= (BZ.power_r + 3) ^ 2 then return "power" end
+    return nil
+end
+
+local function popup_release(u)
+    if u.popup_held then
+        XPLMCommandEnd(u.popup_held)
+        u.popup_held = nil
+    end
+end
+
+local function popup_click(u, x, y, mouse)
+    if mouse == XPLMMouseStatus.xplm_MouseDown then
+        popup_release(u)
+        local what = popup_part(u, x, y)
+        local c = what and u.commands[POPUP_CMD[what]]
+        if not c then return false end
+        XPLMCommandBegin(c)
+        u.popup_held = c
+        return true
+    end
+    local held = u.popup_held ~= nil
+    if mouse == XPLMMouseStatus.xplm_MouseUp then popup_release(u) end
+    return held
+end
+
+local function popup_wheel(u, x, y, wheel, clicks)
+    local what = popup_part(u, x, y)
+    if wheel ~= 0 or clicks == 0 or what == nil or what == "power" then return false end
+    local c = u.commands[(clicks > 0) and "knob_right" or "knob_left"]
+    if c then
+        for _ = 1, math.min(math.abs(clicks), 10) do XPLMCommandOnce(c) end
+    end
+    return true
+end
+
+local function popup_cursor(u, x, y)
+    local key = POPUP_CURSOR[popup_part(u, x, y) or ""] or "xplm_CursorDefault"
+    return (XPLMCursorStatus and XPLMCursorStatus[key]) or 0
+end
+
+-- an error is reported; the click is then not taken (the window still drags)
+local function popup_guard(what, fn, fail, ...)
+    local ok, ret = pcall(fn, ...)
+    if ok then return ret end
+    report_error("popup " .. what, ret)
+    return fail
+end
+
+local function bezel_click_cb(x, y, mouse, ref) return popup_guard("click", popup_click, false, ref[1], x, y, mouse) end
+local function bezel_scroll_cb(x, y, wheel, clicks, ref)
+    return popup_guard("wheel", popup_wheel, false, ref[1], x, y, wheel, clicks)
+end
+local function bezel_cursor_cb(x, y, ref) return popup_guard("cursor", popup_cursor, 0, ref[1], x, y) end
 
 local function brightness_cb(rheo, ambient, bus, ref)
     local u = ref[1]
@@ -891,17 +1087,52 @@ local function lock_popup_aspect(u)
     local left = tonumber(tostring(geom.outLeft)) or 100
     local top = tonumber(tostring(geom.outTop)) or 600
     local bottom = tonumber(tostring(geom.outBottom)) or (top - 360)
+    local right = tonumber(tostring(geom.outRight)) or (left + 480)
     local h = math.abs(top - bottom)
-    if h < 120 then h = 360 end
+    -- a window X-Plane remembers from the bare 4:3 screen popup (before
+    -- 2026-12-08): grown so the screen in the face keeps its size
+    if h > 0 and math.abs(math.abs(right - left) / h - DESIGN_W / DESIGN_H) < 0.02 then
+        h = h * BZ.bezel_h / DESIGN_H
+    end
+    -- no size yet: the screen about as large as the old bare 360 px popup
+    if h < 120 then h = math.floor(360 * BZ.bezel_h / DESIGN_H) end
+    -- the G5 face's aspect (it was the bare screen's 4:3 before 2026-12-08),
+    -- at most 85 % of X-Plane's screen, and on it (as MD302's popup)
+    local w = h * BZ.bezel_w / BZ.bezel_h
+    local okb, b = pcall(XPLMGetScreenBoundsGlobal)
+    if okb and type(b) == "table" then
+        local function num(x) return tonumber(tostring(x)) or 0 end
+        local sl, stp, sr, sb = num(b.outLeft or b[1]), num(b.outTop or b[2]), num(b.outRight or b[3]), num(b.outBottom or b[4])
+        if sr > sl and stp > sb then
+            local fit = math.min(1, 0.85 * (stp - sb) / h, 0.85 * (sr - sl) / w)
+            w, h = w * fit, h * fit
+            left = U.clamp(left, sl, sr - w)
+            top = U.clamp(top, sb + h, stp)
+        end
+    end
     XPLMSetAvionicsGeometry(u.popup, math.floor(left), math.floor(top),
-        math.floor(left + h * DESIGN_W / DESIGN_H), math.floor(top - h))
+        math.floor(left + w), math.floor(top - h))
 end
 
 local function set_popup_visible(u, v)
     u.popup_visible = (v and u.cfg.enable_popup ~= 0) and true or false
+    if not u.popup_visible then pcall(popup_release, u) end   -- a click held while the window goes
     if u.popup then
         XPLMSetAvionicsPopupVisible(u.popup, u.popup_visible)
         if u.popup_visible then lock_popup_aspect(u) end
+    end
+end
+
+-- the window's own close button hides it without telling us: follow what
+-- X-Plane reports, so popup_visible stays true to the screen and the next
+-- screen click (popup_toggle) opens it instead of "closing" it again
+-- (pre-release review 2026-12-09; GTX 327 / MD302 read it the same way)
+local function sync_popup_visible(u)
+    if not (u.popup and u.popup_visible) then return end
+    local ok, vis = pcall(XPLMIsAvionicsPopupVisible, u.popup)
+    if ok and vis == false then
+        u.popup_visible = false
+        pcall(popup_release, u)
     end
 end
 
@@ -912,10 +1143,22 @@ end
 local BEGIN = XPLMCommandPhase.xplm_CommandBegin
 
 local COMMAND_LIST = {
-    { "knob_left",        "knob turn left",           function(u, p) if p == BEGIN then u.In.knob_turn(-1, D) end end },
-    { "knob_right",       "knob turn right",          function(u, p) if p == BEGIN then u.In.knob_turn(1, D) end end },
-    { "press_knob",       "knob press",               function(u, p) u.In.knob_press(p, D) end },
-    { "power_press_knob", "power / backlight button", function(u, p) u.In.power_press(p, D) end },
+    { "knob_left",        "knob turn left",           function(u, p)
+        if p == BEGIN then u.motion.turn:turn(-KNOB_DEG_PER_CLICK); u.In.knob_turn(-1, D) end
+    end },
+    { "knob_right",       "knob turn right",          function(u, p)
+        if p == BEGIN then u.motion.turn:turn(KNOB_DEG_PER_CLICK); u.In.knob_turn(1, D) end
+    end },
+    -- :hit(): a press and release inside one frame (keyboard, Web API) still
+    -- shows a whole push
+    { "press_knob",       "knob press",               function(u, p)
+        if p == BEGIN then u.motion.push:hit() end
+        u.In.knob_press(p, D)
+    end },
+    { "power_press_knob", "power / backlight button", function(u, p)
+        if p == BEGIN then u.motion.pwr:hit() end
+        u.In.power_press(p, D)
+    end },
     { "pfd_mode",         "show PFD page",            function(u, p) if p == BEGIN then u.Sys.set_page(u.Sys.PFD) end end },
     { "hsi_mode",         "show HSI page",            function(u, p) if p == BEGIN then u.Sys.set_page(u.Sys.HSI) end end },
     { "loading_mode",     "power on (boot)",          function(u, p) if p == BEGIN then u.Sys.start_boot() end end },
@@ -972,9 +1215,10 @@ end
 -- accessor in XPluginEnable. Everything that takes input (writable) keeps
 -- an accessor. { name, "i" | "f", value(u, st) }
 local OUT_UNIT = {
-    -- bezel push animations (same names as the old G5.System)
-    { "knob_button_status", "i", function(u, st) return st.knob_down and 1 or 0 end },
-    { "power_button_status", "i", function(u, st) return st.pwr_down and 1 or 0 end },
+    -- bezel push animations (same names as the old G5.System): eased travel,
+    -- 0 up .. 1 down (g5_motion; was 0 / 1 while held before 2026-12-07)
+    { "knob_button_status", "f", function(u, st) return st.knob_push_anim end },
+    { "power_button_status", "f", function(u, st) return st.pwr_anim end },
     { "unit_on", "i", function(u, st) return (st.mode ~= u.Sys.OFF) and 1 or 0 end },
     { "aligning_mode", "i", function(u, st) return st.aligning and 1 or 0 end },
     { "heading_fail", "i", function(u, st) return st.heading_fail and 1 or 0 end },
@@ -988,13 +1232,8 @@ local OUT_UNIT = {
     -- glow (ATTR_light_level in G5.obj, same as the screen)
     { "ambient_brightness", "f", function(u, st) return st.ambient or 0 end },
     { "screen_brightness", "f", function(u, st) return st.screen_ratio or 0 end },
-    -- knob ring glow (ATTR_light_level on the ring's LIT): the backlight level,
-    -- not the ambient-scaled screen ratio, which falls to ~0.002 at night and
-    -- left the ring dark; 0 while the unit is off
-    { "knob_ring_brightness", "f", function(u, st)
-        if (st.screen_ratio or 0) <= 0 then return 0 end
-        return st.backlight or 0
-    end },
+    -- knob ring glow (ATTR_light_level on the ring's LIT), see ring_brightness
+    { "knob_ring_brightness", "f", function(u, st) return ring_brightness(st) end },
     { "ap_disc_alert", "i", function(u, st) return u.Pfd.disc_alert(st) end },
     { "has_message", "i", function(u, st) return st.has_msg and 1 or 0 end },
     { "popup_visible", "i", function(u, st) return u.popup_visible and 1 or 0 end },
@@ -1011,7 +1250,12 @@ local OUT_GLOBAL = {
 -- frame for outside writes. { name, value(u, st), apply(u, st, v) }
 local NATIVE_W_UNIT = {
     { "knob_turn_val", function(u, st) return st.knob_val end,
-        function(u, st, v) st.knob_val = v % 1 end },
+        -- an outside write places the knob there without motion
+        function(u, st, v)
+            if v ~= v or v == math.huge or v == -math.huge then return end   -- NaN / inf
+            st.knob_val = v % 1
+            u.motion.turn:set(st.knob_val * 360)
+        end },
     { "backlight", function(u, st) return st.backlight end,
         function(u, st, v) st.backlight = U.clamp(v, 0, 1) end },
     { "brightness_auto", function(u, st) return st.bright_auto and 1 or 0 end,
@@ -1293,11 +1537,17 @@ local function read_gfc()
 end
 
 local function update_unit(u, sdt, dt)
+    sync_popup_visible(u)
     u.In.gfc = Esp.pic.digital
     u.Hsi.gfc = Esp.pic.digital
     u.Sys.update(sdt, D, dt)
     u.Fail.update(sdt, D, u.primary)
     u.In.update(dt, D)     -- menus and button holds run in real time
+    -- 3D bezel motion, real time too (moves while paused)
+    local m, st = u.motion, u.st
+    st.pwr_anim = m.pwr:update(dt, st.pwr_down)
+    st.knob_push_anim = m.push:update(dt, st.knob_down)
+    st.knob_val = m.turn:update(dt) / 360
     u.Pfd.update(sdt, D)
     -- Heading Bug Auto Sync Mode (g5_input.lua); nothing to do while it is
     -- off in config and not running
@@ -1500,16 +1750,22 @@ local function create_devices(u)
 
     -- A separate device for the popup: one device shares one framebuffer.
     if cfg.enable_popup ~= 0 then
+        -- the G5's face around the screen (g5_bezel.lua): knob and power
+        -- button clickable, the wheel turns the knob
+        local s = popup_px(u)
         u.popup = XPLMCreateAvionicsEx({
-            screenWidth = DESIGN_W * cfg.screen_scale,
-            screenHeight = DESIGN_H * cfg.screen_scale,
-            bezelWidth = DESIGN_W * cfg.screen_scale,
-            bezelHeight = DESIGN_H * cfg.screen_scale,
-            screenOffsetX = 0,
-            screenOffsetY = 0,
+            screenWidth = DESIGN_W * s,
+            screenHeight = DESIGN_H * s,
+            bezelWidth = BZ.bezel_w * s,
+            bezelHeight = BZ.bezel_h * s,
+            screenOffsetX = BZ.screen_x * s,
+            screenOffsetY = BZ.screen_y * s,
             bezelDrawCallback = bezel_draw_cb,
             drawCallback = screen_draw_cb,
             brightnessCallback = brightness_cb,
+            bezelClickCallback = bezel_click_cb,
+            bezelScrollCallback = bezel_scroll_cb,
+            bezelCursorCallback = bezel_cursor_cb,
             deviceID = u.device .. "_popup",
             deviceName = u.name .. " Popup",
             refcon = { u, "popup" },
@@ -1532,6 +1788,7 @@ local function teardown()
     end
     for _, u in ipairs(units) do
         pcall(u.Pick.disable)
+        pcall(popup_release, u)
         if u.popup then
             XPLMDestroyAvionics(u.popup)
             u.popup = nil

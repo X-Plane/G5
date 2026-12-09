@@ -34,6 +34,9 @@ local function ppd() return expanded() and PPD_EXP or PPD end
 P.ppd = ppd
 
 local spd_alive = false -- airspeed indication valid (update_speed_alive)
+-- the OAT box on the PFD: off with failed air data (Eric 2026-12-09, as figure
+-- 1-2 shows only GS under AIRSPEED FAIL); set per frame in P.draw
+local oat_on = true
 local yoff = 0 -- displacement of the attitude / tapes row (roll scale levels, see ARC_STEP)
 local arc_k = 0 -- roll arc radius reduction vs the artwork, px (-7 .. 7, see ARC_STEP)
 
@@ -871,7 +874,7 @@ end
 -- displaced by the AP bar); see boxes_bottom
 local function bottom_boxes_top()
     local top = 0
-    if cfg.show_oat ~= 0 then top = 13.5 end
+    if cfg.show_oat ~= 0 and oat_on then top = 13.5 end
     if cfg.show_gs ~= 0 and (cfg.gps_internal ~= 0 or cfg.gps_external ~= 0) then top = top + 19 end
     return top
 end
@@ -1500,7 +1503,7 @@ local function boxes_bottom(D, st)
     -- OAT and GS (GS moves up 13 px when OAT is shown). Digit sizes are the
     -- old gen_LED SIZEs: OAT digits match the small "F" (real unit).
     local up = 0
-    if cfg.show_oat ~= 0 then
+    if cfg.show_oat ~= 0 and oat_on then
         P.oat_box(D, st)
         up = 13
     end
@@ -2259,6 +2262,7 @@ local function hdg_sync_tag(low)
 end
 
 function P.draw(D, st, gfc)
+    oat_on = st.valid.air ~= false
     local modes = P.afcs_modes(D, st)
     local disp, fd_on = P.bar_wanted(D, st, gfc)
     bar_gfc = gfc

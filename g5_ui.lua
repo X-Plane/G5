@@ -23,7 +23,7 @@ end
 -- Altitude tile; there is no pressed tile art)
 local press_tint
 local function pressed_face(x0, y0, x1, y1)
-    press_tint = press_tint or G.rgba(1, 1, 1, 0.2)
+    press_tint = press_tint or G.rgba_pal(1, 1, 1, 0.2)
     G.rect(x0, y0, x1, y1, press_tint)
 end
 

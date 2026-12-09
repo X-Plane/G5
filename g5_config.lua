@@ -627,7 +627,7 @@ local function title_bar(text, right)
         title_cols = {}
         for k = 0, 15 do
             local g = math.max(0, 83 - 5.2 * k) / 255
-            title_cols[k] = G.rgba(g, g, g)
+            title_cols[k] = G.rgba_pal(g, g, g)
         end
     end
     for k = 0, 15 do G.rect(0, 239 - k, 320, 240 - k, title_cols[k]) end
@@ -724,7 +724,7 @@ local function button(cx, label, icon, sel)
         btn_cols = {}
         for k = 0, 10 do
             local g = (78 - 5 * k) / 255
-            btn_cols[k] = G.rgba(g, g, g)
+            btn_cols[k] = G.rgba_pal(g, g, g)
         end
     end
     local x0, x1, y0, y1 = cx - 48, cx + 48, 5, 60

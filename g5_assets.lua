@@ -44,6 +44,12 @@ A.IMAGES = {
     "AP/VS_G", "AP/YD_G",
     "VS_15config/VS_Stripe", "VS_15config/VS_Stripe_Full", "VS_15config/VS_Arrow",
     "VS_30config/VS_Stripe", "VS_30config/VS_Stripe_Full", "VS_30config/VS_Arrow",
+    -- the popup's G5 face (tools/render_popup_bezel.py, a Blender render of
+    -- 3D/G5.obj, 2026-12-08): face, knob, knob shadow, power button cap
+    "Popup_Bezel", "Popup_Knob", "Popup_Knob_Light", "Popup_Knob_Shadow", "Popup_Power",
+    "Popup_Ring_Lit",
+    -- graded copies for the popup screen (tools/make_popup_graded.py, 2026-12-08)
+    "Popup_Grade/ArtHori_BG",
 }
 
 -- sprite sheets: {cells_x, cells_y}; frame i (0-based) = left to right, top to bottom

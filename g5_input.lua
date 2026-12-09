@@ -346,7 +346,7 @@ local function baro_step(dir, D)
 end
 
 function In.knob_turn(dir, D)
-    st.knob_val = (st.knob_val + 0.05 * dir) % 1
+    -- the knob's 3D turn (knob_turn_val) is eased in G5.lua (g5_motion)
     if st.mode < Sys.PFD or st.shutting then return end
     Sys.any_key()
 
