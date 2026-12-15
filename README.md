@@ -35,6 +35,20 @@ One 320 x 240 screen, one knob, and the whole of Garmin's G5 manuals behind it: 
 </tr>
 </table>
 
+## A screen measured in nits
+
+<p align="center"><img src="docs/gallery/brightness_night.png" width="760" alt="The 3D G5 at night: Auto on the left, the knob at 75 % on the right"></p>
+<p align="center"><sub>The same cockpit at night. Left: Auto, about 39 nits. Right: the knob at 75 %, about 590 nits. Too bright, as the real screen would be.</sub></p>
+
+The brightness isn't tuned by eye. It works in physical units, and X-Plane's HDR camera does the rest:
+
+- At 100 % the screen puts out **2500 nits**, declared to X-Plane in the 3D model.
+- The knob dims it the way a backlight dimmer does, on a log scale: **nits = 2500 x 10^(-2.5 x (1 - level))**. Every 40 % lower is ten times dimmer: 75 % is about 590 nits, 50 % about 140, 20 % is 25.
+- Auto is the photocell: **nits = 2500 x X-Plane's ambient light** (1.0 in daylight, about 0.01 to 0.02 at night). The Backlight page's limits stretch and clamp that curve, as on the real unit.
+- Nothing else touches it. X-Plane's eye adaptation decides how it looks, so a bright screen at night glares and a dim one in the sun washes out.
+
+Garmin doesn't publish the G5's nits or its dimming curve; the two numbers are ours.
+
 ## Read the manual
 
 Everything lives in **[G5_Manual.pdf](G5_Manual.pdf)**: installing it, `settings.ini` and every `config.ini` key, the failure datarefs, two units, the ESP / autopilot interface, the pop-up, and where it differs from the real unit. It does not repeat how to fly the G5: use Garmin's G5 Pilot's Guide, 190-01112-12 Rev M.
