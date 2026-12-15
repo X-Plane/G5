@@ -38,7 +38,7 @@ One 320 x 240 screen, one knob, and the whole of Garmin's G5 manuals behind it: 
 ## A screen measured in nits
 
 <p align="center"><img src="docs/gallery/brightness_night.png" width="760" alt="The 3D G5 at night: Auto on the left, the knob at 75 % on the right"></p>
-<p align="center"><sub>The same cockpit at night. Left: Auto, about 39 nits. Right: the knob at 75 %, about 590 nits. Too bright, as the real screen would be.</sub></p>
+<p align="center"><sub>The same cockpit at night. Left: Auto, about 39 nits (ambient light 0.016). Right: the knob at 75 %, about 590 nits. Too bright, as the real screen would be.</sub></p>
 
 The brightness isn't tuned by eye. It works in physical units, and X-Plane's HDR camera does the rest:
 
