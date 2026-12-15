@@ -120,12 +120,10 @@ local config = {
     -- Minimum / Maximum Photocell Input ("Default" in the Installation Manual
     -- tables): the two ends of the Auto curve on the photocell axis, in % of the
     -- photocell reading (100 x the ambient level ^ 0.25, about 39 % at night,
-    -- 100 % in daylight). 0 / 100 = today's curve (backlight_neutral at the
-    -- bottom, 100 % at the top); g5_system.lua Sys.auto_level
+    -- 100 % in daylight). 0 / 100 = the plain curve (Auto nits = OBJ nits x
+    -- ambient); g5_system.lua Sys.auto_ratio
     photocell_min = 0,
     photocell_max = 100,
-    backlight_neutral = 0.78,
-    backlight_doubling = 0.2,
     ambient_min = 0.002,
     brightness_rheostat = 6,
 
@@ -1634,7 +1632,7 @@ local function start()
         config.nav_interface = "arinc"
     end
     -- divisors: a zero or negative value would divide by zero
-    for key, min in pairs({ battery_charge_eff = 0.05, backlight_doubling = 0.01, battery_temp_tau_s = 1 }) do
+    for key, min in pairs({ battery_charge_eff = 0.05, battery_temp_tau_s = 1 }) do
         local v = tonumber(config[key])
         if v == nil or v < min then
             log("config.ini: " .. key .. " = " .. tostring(config[key]) .. " is too small, using " .. min)

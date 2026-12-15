@@ -381,8 +381,25 @@ end
 
 -- Highest backlight level: configuration mode "Maximum Display Brightness"
 -- (backlight_max, default 100 %); never below backlight_min
+-- Screen brightness model (Eric 2026-12-15): the screen is the OBJ's nits
+-- (MAX_NITS) through the dimming law below, nothing else; X-Plane's light only
+-- enters through Auto (Sys.auto_ratio).
+-- The backlight % is a log dimming law, not a straight PWM line: 100 % = the
+-- OBJ nits, every DIM_DECADES x 10 % of % lower = 10 x dimmer. 2.5 decades puts
+-- 20 % (Garmin's factory Minimum Display Brightness, G5 install manual
+-- 1.7.4.8) at 2500 x 10^-2 = 25 nit = X-Plane's own glare-free level in a dark
+-- night (ambient ~0.01). Our Minimum Brightness default is 5 % (about 10 nit).
+-- Auto shows the inverse: the % whose nits = the Auto nits.
+local DIM_DECADES = 2.5
+function Sys.pct_to_ratio(p) return 10 ^ (-DIM_DECADES * (1 - U.clamp(p, 0, 1))) end
+function Sys.ratio_to_pct(r) return 1 + (math.log(math.max(r, 1e-9)) / math.log(10)) / DIM_DECADES end
+function Sys.level_min() return cfg.backlight_min end
+
+-- the OBJ's ATTR_cockpit_device nits (the screen at 100 %)
+Sys.MAX_NITS = 2500
+
 function Sys.backlight_max()
-    return U.clamp(cfg.backlight_max or 1, cfg.backlight_min, 1)
+    return U.clamp(cfg.backlight_max or 1, Sys.level_min(), 1)
 end
 
 -- The photocell as the unit reads it: X-Plane's ambient level through a
@@ -425,24 +442,35 @@ function Sys.photocell_limits()
     return lo, hi
 end
 
--- Auto (photocell) level: backlight_neutral at or below the Minimum Photocell
--- Input, 100 % at or above the Maximum, straight in between. The shipped
--- limits (0 / 100) make that today's curve, backlight_neutral + (1 -
--- backlight_neutral) x reading, to the last bit. Shown on the backlight page
+-- Auto's screen ratio (0..1 of the OBJ nits), linear in the light (Eric
+-- 2026-12-15): nits = MAX_NITS x ambient, the value the SDK suggests a
+-- photocell device return. The Minimum / Maximum Photocell Input limits
+-- stretch the reading (ambient ^ 0.25, as shown on the backlight page) before
+-- it goes back to light, so the default limits (0 / 100) give exactly
+-- MAX_NITS x ambient. Then the Minimum / Maximum Brightness limits, as levels
+-- on the dimming law.
+-- `amb` (optional): the light to use instead of the photocell's, for the
+-- popup while the 3D screen reports none (then st.ambient is stale)
+function Sys.auto_ratio(amb)
+    local lo, hi = Sys.photocell_limits()
+    lo, hi = lo / 100, hi / 100
+    local reading = amb and math.max(amb, cfg.ambient_min) ^ 0.25 or photocell_reading()
+    local t = U.clamp((reading - lo) / (hi - lo), 0, 1)
+    return U.clamp(t ^ 4, Sys.pct_to_ratio(Sys.level_min()), Sys.pct_to_ratio(Sys.backlight_max()))
+end
+
+-- Auto (photocell) level: the % of Sys.auto_ratio() on the dimming law. Shown
+-- on the backlight page
 -- (AFMS 4-2) and used as the level, so switching to Manual starts from it
 -- without a jump. Capped at the Maximum Display Brightness.
 function Sys.auto_level()
-    local lo, hi = Sys.photocell_limits()
-    lo, hi = lo / 100, hi / 100
-    local t = U.clamp((photocell_reading() - lo) / (hi - lo), 0, 1)
-    return U.clamp(cfg.backlight_neutral + (1 - cfg.backlight_neutral) * t, cfg.backlight_min,
-        Sys.backlight_max())
+    return U.clamp(Sys.ratio_to_pct(Sys.auto_ratio()), Sys.level_min(), Sys.backlight_max())
 end
 
 local function update_backlight(dt, D)
     update_photocell(dt)
     if st.bright_auto then st.backlight = Sys.auto_level() end
-    st.backlight = U.clamp(st.backlight, cfg.backlight_min, Sys.backlight_max())
+    st.backlight = U.clamp(st.backlight, Sys.level_min(), Sys.backlight_max())
     -- the panel rheostat follows the acting master's backlight only: two
     -- units writing the same index would fight, and a unit that is not
     -- installed has no say. Written when the value changes.
@@ -509,11 +537,9 @@ function Sys.update(dt, D, real_dt)
 end
 
 -- Device brightness callback value (0..1 of the OBJ nits). `ambient` is X-Plane's
--- readable-without-glare ratio for the current light (the callback argument).
--- The screen sits at that level when the backlight is at backlight_neutral;
--- every backlight_doubling of backlight above / below doubles / halves it, so
--- the unit's % is respected and the screen still adapts to day and night.
--- Auto uses Sys.auto_level(). The result also drives the knob ring glow.
+-- readable-without-glare ratio for the current light (the callback argument),
+-- the photocell's input. Manual: the backlight % on the dimming law; Auto:
+-- Sys.auto_ratio() (see the model above Sys.pct_to_ratio).
 st.ambient = 1
 st.screen_ratio = 0
 local POPUP_ADAPT = 0.25
@@ -530,32 +556,20 @@ function Sys.screen_brightness(ambient, no_store)
         if not no_store then st.screen_ratio = 0 end
         return 0
     end
-    -- in Auto the photocell (filtered, see photocell()) sets the base too:
-    -- with a filter time constant the screen follows a change of light late.
-    -- The popup window uses it as well (its own ambient is only the base in
-    -- Manual or without a filter), so both screens show the same level.
-    if st.bright_auto and (cfg.backlight_filter_s or 0) > 0 and st.photocell then amb = st.photocell end
+    -- in Auto with a Filter Time the (filtered) photocell sets the light: the
+    -- screen follows a change late. The popup uses it too while the 3D unit
+    -- reports its light, so both screens show the same level.
+    if st.bright_auto and (cfg.backlight_filter_s or 0) > 0 and st.photocell
+        and not (no_store and own) then amb = st.photocell end
     local base = math.max(amb, cfg.ambient_min)
-    if no_store then
-        -- the popup is shown without X-Plane's exposure: in the dark the eye
-        -- adaptation makes the 3D screen look much less dimmed than its level
-        -- (12-09 shots, night, Auto at about 0.64 of 100 %: 3D white 216 of
-        -- 241, popup 153 of 240). So below the 100 % level the popup dims by
-        -- (level / 100 %) ^ POPUP_ADAPT, about as much as the 3D unit appears
-        -- to (Eric 12-09); at 100 % both are as before
-        local level = st.bright_auto and Sys.auto_level() or st.backlight
-        local full = U.clamp(base * 2 ^ ((1 - cfg.backlight_neutral) / cfg.backlight_doubling), 0, 1)
-        local r = U.clamp(base * 2 ^ ((level - cfg.backlight_neutral) / cfg.backlight_doubling), 0, 1)
-        if full <= 0 then return r end
-        -- by day the 3D screen looks as dim as its level (no adaptation): the
-        -- softening fades in with the dark (review 12-09)
-        local e = 1 - (1 - POPUP_ADAPT) * (1 - math.sqrt(U.clamp(base, 0, 1)))
-        return full * (r / full) ^ e
-    end
-    local level = st.bright_auto and Sys.auto_level() or st.backlight
-    st.screen_base = base         -- (with screen_full: for the tests)
-    st.screen_full = U.clamp(base * 2 ^ ((1 - cfg.backlight_neutral) / cfg.backlight_doubling), 0, 1)
-    st.screen_ratio = U.clamp(base * 2 ^ ((level - cfg.backlight_neutral) / cfg.backlight_doubling), 0, 1)
+    -- the popup is shown without X-Plane's exposure: in the dark the eye
+    -- adaptation makes the 3D screen look much less dimmed than its level
+    -- (12-09 shots), so the popup softens its level by ^ e; by day e = 1
+    -- (no adaptation), the softening fades in with the dark (review 12-09)
+    local e = 1 - (1 - POPUP_ADAPT) * (1 - math.sqrt(U.clamp(base, 0, 1)))
+    local r = st.bright_auto and Sys.auto_ratio(base) or Sys.pct_to_ratio(st.backlight)
+    if no_store then return r ^ e end
+    st.screen_base, st.screen_ratio = base, r   -- (base: for the tests)
     return st.screen_ratio
 end
 

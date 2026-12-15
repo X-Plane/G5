@@ -2538,7 +2538,7 @@ IDX	1284
 		TRIS	2190 426
 		ANIM_end
 	# --- G5 screen (Panel Graphics device, drawn by plugins/xlua/scripts/G5) ---
-	ATTR_cockpit_device	laminar_g5_2	1	-1	1	2000
+	ATTR_cockpit_device	laminar_g5_2	1	-1	1	2500
 	TRIS	3756 6
 	ATTR_no_cockpit
 	# --- click regions: not drawn; read by G5/g5_pick.lua (plugin picking) ---

@@ -359,7 +359,7 @@ function In.knob_turn(dir, D)
             st.bright_auto = false
             st.backlight = Sys.auto_level()
         end
-        st.backlight = U.clamp(st.backlight + 0.01 * dir, cfg.backlight_min, Sys.backlight_max())
+        st.backlight = U.clamp(st.backlight + 0.01 * dir, Sys.level_min(), Sys.backlight_max())
     elseif st.popup_open then
         local p = st.popup
         if p == "heading" then
