@@ -449,8 +449,7 @@ end
 -- it goes back to light, so the default limits (0 / 100) give exactly
 -- MAX_NITS x ambient. Then the Minimum / Maximum Brightness limits, as levels
 -- on the dimming law.
--- `amb` (optional): the light to use instead of the photocell's, for the
--- popup while the 3D screen reports none (then st.ambient is stale)
+-- `amb` (optional): the light to use instead of the photocell's (the popup's)
 function Sys.auto_ratio(amb)
     local lo, hi = Sys.photocell_limits()
     lo, hi = lo / 100, hi / 100
@@ -517,8 +516,6 @@ end
 -- dt is simulator time (frozen while paused or in replay, scaled with time
 -- acceleration; see G5.lua tick); real_dt is wall-clock time (boot, fade)
 function Sys.update(dt, D, real_dt)
-    -- how long since the 3D screen last reported its light (see screen_brightness)
-    st.ambient_age = (st.ambient_age or 0) + (real_dt or dt)
     update_power(dt, D, real_dt or dt)
     update_battery(dt, D)
     update_backlight(dt, D)
@@ -543,34 +540,41 @@ end
 st.ambient = 1
 st.screen_ratio = 0
 local POPUP_ADAPT = 0.25
-function Sys.screen_brightness(ambient, no_store)
-    -- the popup (no_store) takes the 3D unit's light, so both screens match
-    -- (Eric 2026-12-08); its own ambient while the 3D screen reports none
-    -- (not yet, or not for a second: the 3D unit not drawn)
-    local own = not no_store or (st.ambient_age or 1e9) > 1.0
-    local amb = (ambient ~= nil and own) and U.clamp(ambient, 0, 1) or st.ambient
+-- The 3D screen. X-Plane's ambient here follows the camera's exposure (0.84
+-- looking down at the panel, 1.0 ahead or in the Shift+W view, CH93 12-16):
+-- right for the 3D screen (eye adaptation), never used by the popup.
+function Sys.screen_brightness(ambient)
+    local amb = ambient ~= nil and U.clamp(ambient, 0, 1) or st.ambient
     -- the light is read while the unit is off too: the photocell starts from
     -- the light at power-up, not from the last value seen while it was on
-    if not no_store then st.ambient, st.ambient_age = amb, 0 end
+    st.ambient = amb
     if st.mode == Sys.OFF then
-        if not no_store then st.screen_ratio = 0 end
+        st.screen_ratio = 0
         return 0
     end
     -- in Auto with a Filter Time the (filtered) photocell sets the light: the
-    -- screen follows a change late. The popup uses it too while the 3D unit
-    -- reports its light, so both screens show the same level.
-    if st.bright_auto and (cfg.backlight_filter_s or 0) > 0 and st.photocell
-        and not (no_store and own) then amb = st.photocell end
+    -- screen follows a change late
+    if st.bright_auto and (cfg.backlight_filter_s or 0) > 0 and st.photocell then amb = st.photocell end
     local base = math.max(amb, cfg.ambient_min)
-    -- the popup is shown without X-Plane's exposure: in the dark the eye
-    -- adaptation makes the 3D screen look much less dimmed than its level
-    -- (12-09 shots), so the popup softens its level by ^ e; by day e = 1
-    -- (no adaptation), the softening fades in with the dark (review 12-09)
-    local e = 1 - (1 - POPUP_ADAPT) * (1 - math.sqrt(U.clamp(base, 0, 1)))
-    local r = st.bright_auto and Sys.auto_ratio(base) or Sys.pct_to_ratio(st.backlight)
-    if no_store then return r ^ e end
-    st.screen_base, st.screen_ratio = base, r   -- (base: for the tests)
+    st.screen_base = base   -- (for the tests)
+    st.screen_ratio = st.bright_auto and Sys.auto_ratio(base) or Sys.pct_to_ratio(st.backlight)
     return st.screen_ratio
+end
+
+-- The popup window's screen (v1.1.1, CH93 fix 12-16). Its light is X-Plane's
+-- panel photocell (sim/graphics/misc/photo_auto_atten, passed in by G5.lua),
+-- which does not change with the view; the 3D unit's ratio / ambient did, so
+-- the window brightened in the Shift+W view. Same law as the 3D screen
+-- (Manual: the dimming law; Auto: this light), then softened by ^ e: the
+-- window has no X-Plane exposure, so in the dark it would look much dimmer
+-- than the eye-adapted 3D screen; by day e = 1. Nothing of the unit's state
+-- is written (battery draw, knob ring and the photocell stay the 3D unit's).
+function Sys.popup_brightness(light)
+    if st.mode == Sys.OFF then return 0 end
+    local base = math.max(U.clamp(light or 1, 0, 1), cfg.ambient_min)
+    local e = 1 - (1 - POPUP_ADAPT) * (1 - math.sqrt(base))
+    local r = st.bright_auto and Sys.auto_ratio(base) or Sys.pct_to_ratio(st.backlight)
+    return r ^ e
 end
 
 return Sys

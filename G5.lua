@@ -936,12 +936,13 @@ end
 
 -- The popup face's shade (1 = the image as rendered) by day and at full
 -- night, as GTX327's popup does it (Eric 2026-12-08: as dark as the 3D unit
--- at night): the face, knob and power cap follow the light the 3D unit is in
--- (X-Plane's ambient level, st.ambient, the 3D screen's own); the ring's glow
--- is the unit's lamp and is drawn over the shaded face as bright as the 3D one.
+-- at night): the face, knob and power cap follow the window's light (the
+-- panel photocell, st.popup_light, see popup_light; v1.1.1: no longer the 3D
+-- screen's ambient, which changes with the view); the ring's glow is the
+-- unit's lamp and is drawn over the shaded face as bright as the 3D one.
 local POPUP_DAY_SHADE, POPUP_NIGHT_SHADE = 1.0, 0.22
 local function popup_shade(st)
-    local a = U.clamp(tonumber(st.ambient) or 1, 0, 1)
+    local a = U.clamp(tonumber(st.popup_light) or 1, 0, 1)
     return POPUP_NIGHT_SHADE + (POPUP_DAY_SHADE - POPUP_NIGHT_SHADE) * math.sqrt(a)
 end
 
@@ -958,7 +959,13 @@ local function draw_popup_layers(u)
     local p = U.clamp(tonumber(st.pwr_anim) or 0, 0, 1)
     local k = (1 - 0.25 * p) * sh
     G.pic_k("Popup_Power", BZ.power_x, BZ.power_y - 0.5 * p, q * (1 - 0.04 * p), G.rgba(k, k, k, 1))
+    -- the ring in the window: in Auto from the window's light, not from the 3D
+    -- unit's photocell (that one follows the view)
     local ring = ring_brightness(st)
+    if ring > 0 and st.bright_auto then
+        ring = U.clamp(u.Sys.ratio_to_pct(u.Sys.auto_ratio(math.max(st.popup_light or 1,
+            u.cfg.ambient_min))), u.Sys.level_min(), u.Sys.backlight_max())
+    end
     if ring > 0.002 then
         G.pic_k("Popup_Ring_Lit", BZ.ring_x, BZ.ring_y, q, G.rgba(1, 1, 1, ring))
     end
@@ -1066,12 +1073,73 @@ local function bezel_scroll_cb(x, y, wheel, clicks, ref)
 end
 local function bezel_cursor_cb(x, y, ref) return popup_guard("cursor", popup_cursor, 0, ref[1], x, y) end
 
+-- The popup window's light (v1.1.1, Eric 2026-12-16, as the Aspen EFD1000's):
+-- the sun's height, through the table below, times the clouds and rain over
+-- the aircraft. The same in every view. Not the 3D screen's ambient, nor
+-- sim/graphics/misc/photo_auto_atten: both follow the camera's exposure (dusk
+-- 12-16: 0.72 in the cockpit, 0.88 in the Shift+W view), so the window changed
+-- with the view. The table: photo_auto_atten measured in the Shift+W view
+-- (sun pitch deg, light), log-linear in between, held at the ends; the cloud
+-- factor is the GTX 327 / Aspen sky factor. Without the sun dataref: the popup
+-- device's own ambient (always 1 in X-Plane 12).
+local POPUP_SUN = { { 0, 1.0 }, { -2.1, 0.884 }, { -4.6, 0.466 }, { -7.2, 0.116 }, { -12.5, 0.022 } }
+local CLOUD_OPACITY = { [0] = 0.15, 0.75, 0.55, 0.9 }   -- cloud type 0 cirrus .. 3 cumulonimbus
+local SKY_DR = { sun = "sim/graphics/scenery/sun_pitch_degrees", elev = "sim/flightmodel/position/elevation",
+    cover = "sim/weather/aircraft/cloud_coverage_percent", kind = "sim/weather/aircraft/cloud_type",
+    base = "sim/weather/aircraft/cloud_base_msl_m", top = "sim/weather/aircraft/cloud_tops_msl_m",
+    rain = "sim/weather/view/rain_ratio" }
+local sky_dr, sky_eased, sky_t
+local function sun_light(sun)
+    local t = POPUP_SUN
+    if sun >= t[1][1] then return t[1][2] end
+    for k = 1, #t - 1 do
+        local a, b = t[k], t[k + 1]
+        if sun >= b[1] then
+            local f = (a[1] - sun) / (a[1] - b[1])
+            return math.exp(math.log(a[2]) + (math.log(b[2]) - math.log(a[2])) * f)
+        end
+    end
+    return t[#t][2]
+end
+local function sky_factor()
+    local d = sky_dr
+    local elev = d.elev and (XPLMGetDatad or XPLMGetDataf)(d.elev) or 0
+    local sky = 1
+    for i = 0, 2 do
+        local cover = U.clamp(U.getfa(d.cover, i, 0), 0, 1)
+        local top = U.getfa(d.top, i, 0)
+        if cover > 0.01 and top > elev then
+            local kind = U.clamp(U.getfa(d.kind, i, 0), 0, 3)
+            local k = math.floor(kind)
+            local op = CLOUD_OPACITY[k] + (CLOUD_OPACITY[math.min(3, k + 1)] - CLOUD_OPACITY[k]) * (kind - k)
+            local thick = top - math.max(U.getfa(d.base, i, 0), elev)
+            sky = sky * (1 - cover * op * U.clamp(0.35 + thick / 1500, 0, 1))
+        end
+    end
+    sky = sky * (1 - 0.35 * U.clamp(d.rain and XPLMGetDataf(d.rain) or 0, 0, 1))
+    return math.max(0.2, sky)
+end
+local function popup_light(ambient)
+    -- the handles, looked up again while missing (all exist in X-Plane 12)
+    sky_dr = sky_dr or {}
+    for k, name in pairs(SKY_DR) do sky_dr[k] = sky_dr[k] or XPLMFindDataRef(name) end
+    local sun = sky_dr.sun and XPLMGetDataf(sky_dr.sun)
+    if sun == nil or sun ~= sun then return ambient ~= nil and U.clamp(ambient, 0, 1) or 1 end
+    -- the clouds eased over ~3 s, so a layer passing over does not switch the window in one frame
+    local sky, now = sky_factor(), os.clock()
+    sky_eased = sky_eased and sky_eased + (sky - sky_eased) * math.min(1, (now - (sky_t or now)) / 3) or sky
+    sky_t = now
+    return U.clamp(sun_light(sun) * sky_eased, 0, 1)
+end
+
 local function brightness_cb(rheo, ambient, bus, ref)
     local u = ref[1]
     if u.cfg.test_pattern ~= 0 then return 1 end
-    -- the popup gets the same level but does not overwrite the unit's
-    -- ambient / screen ratio (battery draw, knob ring) with its own ambient
-    return u.Sys.screen_brightness(ambient, ref[2] == "popup")
+    if ref[2] == "popup" then
+        u.st.popup_light = popup_light(ambient)
+        return u.Sys.popup_brightness(u.st.popup_light)
+    end
+    return u.Sys.screen_brightness(ambient)
 end
 
 -----------------------------------------------------------------------------
