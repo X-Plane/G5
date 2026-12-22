@@ -85,4 +85,4 @@ ESP comes from a separate package, AFCS_ESP, published in the GMC 507 repository
 - The knob's light ring follows the GMC 507's: inner shadow on the knob side, a frosted light pipe.
 - Every change runs through a headless test harness of 884 checks before it reaches X-Plane.
 
-Released under the MIT License (see [LICENSE](LICENSE)).
+Released under the X-Plane Add-on License, version 1.0 (see [LICENSE](LICENSE)): you may use, modify and redistribute it, but only in X-Plane or as part of an X-Plane add-on. The raster fonts in `Textures/RFont` and their metrics in `g5_rfont_data.lua` are derived from Noto and stay under the SIL Open Font License 1.1 (see [their license](Textures/RFont/LICENSE-OFL-1.1.txt)). Garmin, G5 and the Garmin logo are trademarks of Garmin Ltd. or its subsidiaries; this license grants no rights to them.

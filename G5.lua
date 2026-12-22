@@ -25,7 +25,7 @@
 *   state_unit<n>.ini  written by the plugin: battery state and the values
 *                   changed in configuration mode (override the two above)
 *****************************************************************************************
-*        Copyright (c) 2024-2026 Eric Xu / Laminar Research. MIT License, see LICENSE.
+*        Copyright (c) 2024-2026 Eric Xu / Laminar Research. X-Plane Add-on License, see LICENSE.
 *****************************************************************************************
 --]]
 
